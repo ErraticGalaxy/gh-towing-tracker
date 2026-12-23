@@ -1,39 +1,54 @@
 package com.ghtowing.tracker.ui
 
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
-import android.graphics.Typeface
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.ghtowing.tracker.R
 import com.ghtowing.tracker.data.MapTileStyle
 import com.ghtowing.tracker.data.VesselState
 import com.ghtowing.tracker.data.VesselStatusCategory
 import com.google.android.gms.maps.CameraUpdateFactory
-import com.google.android.gms.maps.model.BitmapDescriptor
-import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.maps.model.LatLngBounds
 import com.google.android.gms.maps.model.MapStyleOptions
+import com.google.maps.android.clustering.ClusterItem
 import com.google.maps.android.compose.GoogleMap
 import com.google.maps.android.compose.MapProperties
 import com.google.maps.android.compose.MapType
 import com.google.maps.android.compose.MapUiSettings
-import com.google.maps.android.compose.Marker
-import com.google.maps.android.compose.MarkerState
+import com.google.maps.android.compose.MapsComposeExperimentalApi
+import com.google.maps.android.compose.clustering.Clustering
 import com.google.maps.android.compose.rememberCameraPositionState
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 data class CameraMove(
@@ -43,15 +58,22 @@ data class CameraMove(
   val id: Long = System.nanoTime(),
 )
 
-private data class MarkerVisualKey(
+private data class TugClusterItem(
+  val mmsi: String,
   val name: String,
+  val latLng: LatLng,
   val category: VesselStatusCategory,
   val headingBucket: Int,
   val isSelected: Boolean,
   val isCached: Boolean,
-  val showLabel: Boolean,
-)
+) : ClusterItem {
+  override fun getPosition(): LatLng = latLng
+  override fun getTitle(): String = name
+  override fun getSnippet(): String = mmsi
+  override fun getZIndex(): Float = if (isSelected) 2f else 1f
+}
 
+@OptIn(MapsComposeExperimentalApi::class)
 @Composable
 fun FleetMapView(
   vessels: List<VesselState>,
@@ -69,6 +91,7 @@ fun FleetMapView(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  val scope = rememberCoroutineScope()
   val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
   val darkStyleOptions = remember(context) {
@@ -81,8 +104,6 @@ fun FleetMapView(
       initialPort.zoom.toFloat(),
     )
   }
-
-  val iconCache = remember { mutableMapOf<MarkerVisualKey, BitmapDescriptor>() }
 
   LaunchedEffect(cameraPositionState.position.bearing) {
     onBearingChanged(cameraPositionState.position.bearing)
@@ -150,136 +171,142 @@ fun FleetMapView(
     )
   }
 
+  val clusterItems = remember(vessels, selectedMmsi) {
+    vessels.mapNotNull { v ->
+      val live = v.live ?: return@mapNotNull null
+      val headingBucket = if (v.category == VesselStatusCategory.UNDERWAY) {
+        ((live.heading / 10.0).roundToInt() * 10) % 360
+      } else {
+        0
+      }
+      TugClusterItem(
+        mmsi = v.boat.mmsi,
+        name = v.boat.name,
+        latLng = LatLng(live.lat, live.lon),
+        category = v.category,
+        headingBucket = headingBucket,
+        isSelected = v.boat.mmsi == selectedMmsi,
+        isCached = live.isCached,
+      )
+    }
+  }
+
   GoogleMap(
     modifier = modifier,
     cameraPositionState = cameraPositionState,
     properties = mapProperties,
     uiSettings = uiSettings,
   ) {
-    for (vessel in vessels) {
-      val live = vessel.live ?: continue
-      val mmsi = vessel.boat.mmsi
-      val headingBucket = if (vessel.category == VesselStatusCategory.UNDERWAY) {
-        ((live.heading / 10.0).roundToInt() * 10) % 360
-      } else {
-        0
-      }
-      val visualKey = MarkerVisualKey(
-        name = vessel.boat.name,
-        category = vessel.category,
-        headingBucket = headingBucket,
-        isSelected = mmsi == selectedMmsi,
-        isCached = live.isCached,
-        showLabel = showLabels,
-      )
-      val descriptor = iconCache.getOrPut(visualKey) {
-        BitmapDescriptorFactory.fromBitmap(createTugMarkerBitmap(context, visualKey))
-      }
-
-      val markerState = remember(mmsi) { MarkerState(position = LatLng(live.lat, live.lon)) }
-      markerState.position = LatLng(live.lat, live.lon)
-
-      Marker(
-        state = markerState,
-        icon = descriptor,
-        anchor = if (showLabels) Offset(0.16f, 0.5f) else Offset(0.5f, 0.5f),
-        onClick = {
-          onSelectVessel(mmsi)
-          true
-        },
-      )
-    }
+    Clustering(
+      items = clusterItems,
+      onClusterClick = { cluster ->
+        val builder = LatLngBounds.Builder()
+        cluster.items.forEach { builder.include(it.position) }
+        val nextZoom = (cameraPositionState.position.zoom + 2.5f).coerceAtMost(17.5f)
+        scope.launch {
+          runCatching {
+            cameraPositionState.animate(
+              CameraUpdateFactory.newLatLngZoom(cluster.position, nextZoom),
+              450,
+            )
+          }
+        }
+        true
+      },
+      onClusterItemClick = { item ->
+        onSelectVessel(item.mmsi)
+        true
+      },
+      clusterContent = { cluster ->
+        val hasMoving = cluster.items.any { !it.isCached && it.category == VesselStatusCategory.UNDERWAY }
+        val hasMoored = cluster.items.any { !it.isCached && it.category == VesselStatusCategory.MOORED }
+        val badgeColor = when {
+          hasMoored && !hasMoving -> Color(0xFF22C55E)
+          hasMoving -> Color(0xFFF59E0B)
+          else -> Color(0xFF0284C7)
+        }
+        Box(
+          modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(badgeColor.copy(alpha = 0.25f))
+            .padding(4.dp)
+            .clip(CircleShape)
+            .background(badgeColor)
+            .border(2.dp, Color.White, CircleShape),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = cluster.size.toString(),
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.ExtraBold,
+          )
+        }
+      },
+      clusterItemContent = { item ->
+        TugMarkerComposable(item = item, showLabel = showLabels)
+      },
+    )
   }
 }
 
-private fun createTugMarkerBitmap(
-  context: Context,
-  key: MarkerVisualKey,
-): Bitmap {
-  val density = context.resources.displayMetrics.density
-  val iconSize = (24 * density).toInt()
-  val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = Color.WHITE
-    textSize = 11.5f * density
-    typeface = Typeface.DEFAULT_BOLD
+@Composable
+private fun TugMarkerComposable(
+  item: TugClusterItem,
+  showLabel: Boolean,
+) {
+  val fillColor = when {
+    item.isCached -> Color(0xFF64748B)
+    item.category == VesselStatusCategory.MOORED -> Color(0xFF22C55E)
+    item.category == VesselStatusCategory.UNDERWAY -> Color(0xFFF59E0B)
+    else -> Color(0xFF64748B)
   }
-  val textWidth = textPaint.measureText(key.name)
-  val padH = 7 * density
-  val padV = 3.5f * density
-  val pillWidth = textWidth + padH * 2
-  val pillHeight = textPaint.textSize + padV * 2
-  val gap = 5 * density
+  val strokeColor = if (item.isSelected) Color.White else Color(0xFF0B1220)
 
-  val totalW = if (key.showLabel) {
-    (iconSize + gap + pillWidth + 4 * density).toInt()
-  } else {
-    iconSize + (4 * density).toInt()
-  }
-  val totalH = maxOf(iconSize, pillHeight.toInt() + (4 * density).toInt())
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    Canvas(modifier = Modifier.size(22.dp)) {
+      val cx = size.width / 2f
+      val cy = size.height / 2f
+      if (item.category == VesselStatusCategory.UNDERWAY) {
+        rotate(degrees = item.headingBucket.toFloat()) {
+          val r = size.minDimension * 0.44f
+          val path = Path().apply {
+            moveTo(cx, cy - r)
+            lineTo(cx + r * 0.8f, cy + r * 0.85f)
+            lineTo(cx, cy + r * 0.4f)
+            lineTo(cx - r * 0.8f, cy + r * 0.85f)
+            close()
+          }
+          drawPath(path, color = fillColor)
+          drawPath(path, color = strokeColor, style = Stroke(width = if (item.isSelected) 2.5.dp.toPx() else 1.5.dp.toPx()))
+        }
+      } else {
+        val r = size.minDimension * 0.38f
+        drawCircle(color = fillColor, radius = r)
+        drawCircle(color = strokeColor, radius = r, style = Stroke(width = if (item.isSelected) 2.5.dp.toPx() else 1.5.dp.toPx()))
+        drawCircle(color = Color(0xFF052E16), radius = r * 0.34f)
+      }
+    }
 
-  val bitmap = Bitmap.createBitmap(totalW, totalH, Bitmap.Config.ARGB_8888)
-  val canvas = Canvas(bitmap)
-  val cx = if (key.showLabel) iconSize / 2f else totalW / 2f
-  val cy = totalH / 2f
-
-  val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    style = Paint.Style.FILL
-    color = when {
-      key.isCached -> Color.parseColor("#64748B")
-      key.category == VesselStatusCategory.MOORED -> Color.parseColor("#22C55E")
-      key.category == VesselStatusCategory.UNDERWAY -> Color.parseColor("#F59E0B")
-      else -> Color.parseColor("#64748B")
+    if (showLabel) {
+      Spacer(Modifier.width(4.dp))
+      Surface(
+        color = if (item.isSelected) Color(0xFF0284C7) else Color(0xE80A0C10),
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(
+          width = if (item.isSelected) 1.5.dp else 1.dp,
+          color = if (item.isSelected) Color.White else Color(0x8C94A3B8),
+        ),
+      ) {
+        Text(
+          text = item.name,
+          color = Color.White,
+          fontSize = 11.sp,
+          fontWeight = FontWeight.Bold,
+          modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+      }
     }
   }
-  val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    style = Paint.Style.STROKE
-    strokeWidth = (if (key.isSelected) 2.6f else 1.5f) * density
-    color = if (key.isSelected) Color.WHITE else Color.parseColor("#0B1220")
-  }
-
-  if (key.category == VesselStatusCategory.UNDERWAY) {
-    canvas.save()
-    canvas.rotate(key.headingBucket.toFloat(), cx, cy)
-    val r = iconSize * 0.44f
-    val path = Path().apply {
-      moveTo(cx, cy - r)
-      lineTo(cx + r * 0.8f, cy + r * 0.85f)
-      lineTo(cx, cy + r * 0.4f)
-      lineTo(cx - r * 0.8f, cy + r * 0.85f)
-      close()
-    }
-    canvas.drawPath(path, fillPaint)
-    canvas.drawPath(path, strokePaint)
-    canvas.restore()
-  } else {
-    val r = iconSize * 0.39f
-    canvas.drawCircle(cx, cy, r, fillPaint)
-    canvas.drawCircle(cx, cy, r, strokePaint)
-    val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      color = Color.parseColor("#052E16")
-    }
-    canvas.drawCircle(cx, cy, r * 0.34f, innerPaint)
-  }
-
-  // Name pill (optional via Settings)
-  if (key.showLabel) {
-    val pillLeft = iconSize + gap
-    val pillTop = cy - pillHeight / 2f
-    val pillRect = RectF(pillLeft, pillTop, pillLeft + pillWidth, pillTop + pillHeight)
-    val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      color = if (key.isSelected) Color.parseColor("#0284C7") else Color.argb(232, 10, 12, 16)
-    }
-    val pillBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      style = Paint.Style.STROKE
-      strokeWidth = (if (key.isSelected) 1.5f else 1f) * density
-      color = if (key.isSelected) Color.WHITE else Color.argb(140, 148, 163, 184)
-    }
-    canvas.drawRoundRect(pillRect, 6 * density, 6 * density, pillBg)
-    canvas.drawRoundRect(pillRect, 6 * density, 6 * density, pillBorder)
-
-    val textY = cy - (textPaint.descent() + textPaint.ascent()) / 2f
-    canvas.drawText(key.name, pillLeft + padH, textY, textPaint)
-  }
-
-  return bitmap
 }

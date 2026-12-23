@@ -34,8 +34,8 @@ android {
     applicationId = "com.ghtowing.tracker"
     minSdk = 26
     targetSdk = 36
-    versionCode = 10
-    versionName = "0.10-alpha"
+    versionCode = 11
+    versionName = "0.11-alpha"
     buildConfigField("String", "AISSTREAM_API_KEY", "\"$bakedAisKey\"")
     buildConfigField("String", "UPDATE_URL", "\"$bakedUpdateUrl\"")
     buildConfigField("String", "RELAY_URL", "\"$bakedRelayUrl\"")
@@ -89,6 +89,7 @@ dependencies {
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.okhttp)
   implementation(libs.maps.compose)
+  implementation(libs.maps.compose.utils)
   implementation(libs.play.services.maps)
 
   testImplementation(libs.junit)
