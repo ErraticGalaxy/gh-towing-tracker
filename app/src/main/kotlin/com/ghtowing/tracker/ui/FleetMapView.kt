@@ -46,6 +46,7 @@ import com.google.maps.android.compose.MapProperties
 import com.google.maps.android.compose.MapType
 import com.google.maps.android.compose.MapUiSettings
 import com.google.maps.android.compose.MapsComposeExperimentalApi
+import com.google.maps.android.compose.Polyline
 import com.google.maps.android.compose.clustering.Clustering
 import com.google.maps.android.compose.rememberCameraPositionState
 import kotlinx.coroutines.launch
@@ -197,6 +198,23 @@ fun FleetMapView(
     properties = mapProperties,
     uiSettings = uiSettings,
   ) {
+    // Live breadcrumb track trails (last 60 min) for moving boats and selected boat
+    for (vessel in vessels) {
+      val live = vessel.live ?: continue
+      val showTrail = vessel.boat.mmsi == selectedMmsi || vessel.category == VesselStatusCategory.UNDERWAY
+      if (!showTrail || live.trail.size < 2) continue
+      val points = remember(live.trail) { live.trail.map { LatLng(it.lat, it.lon) } }
+      Polyline(
+        points = points,
+        color = if (vessel.boat.mmsi == selectedMmsi) {
+          Color(0xFF38BDF8)
+        } else {
+          Color(0x99F59E0B)
+        },
+        width = if (vessel.boat.mmsi == selectedMmsi) 9f else 6f,
+      )
+    }
+
     Clustering(
       items = clusterItems,
       onClusterClick = { cluster ->

@@ -11,6 +11,7 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -65,6 +66,8 @@ import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.NearMe
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
@@ -135,6 +138,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ghtowing.tracker.R
 import com.ghtowing.tracker.data.ConnectionHealth
 import com.ghtowing.tracker.data.ConnectionMode
+import com.ghtowing.tracker.data.MaintStatus
 import com.ghtowing.tracker.data.MapTileStyle
 import com.ghtowing.tracker.data.PortZones
 import com.ghtowing.tracker.data.UpdateInfo
@@ -181,6 +185,10 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
       grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
       grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
   }
+
+  val notifPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission(),
+  ) { /* handled */ }
 
   // Ask for Android Location Services cleanly on first launch
   LaunchedEffect(Unit) {
@@ -253,6 +261,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
   val distanceUnit by vm.distanceUnit.collectAsState()
   val navApp by vm.navApp.collectAsState()
   val pinnedMmsis by vm.pinnedMmsis.collectAsState()
+  val watchedMmsis by vm.watchedMmsis.collectAsState()
   val sortByNearest by vm.sortByNearest.collectAsState()
   val isRefreshing by vm.isRefreshing.collectAsState()
 
@@ -263,6 +272,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
   val mooredCount = vessels.count { it.category == VesselStatusCategory.MOORED }
   val underwayCount = vessels.count { it.category == VesselStatusCategory.UNDERWAY }
   val offlineCount = vessels.count { it.category == VesselStatusCategory.OFFLINE }
+  val needsWorkCount = vessels.count { MaintStatus.fromCode(it.boat.maintStatus) != MaintStatus.CLEAR }
   val freshCount = vessels.count { it.isFreshThisSession }
   val cachedCount = vessels.count { it.live?.isCached == true }
   val selectedVessel = selectedMmsi?.let { mmsi -> vessels.find { it.boat.mmsi == mmsi } }
@@ -593,7 +603,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
                             Column(modifier = Modifier.weight(1f)) {
                               Text(match.boat.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = colors.onSurface)
                               Text(
-                                text = match.live?.portZone ?: "${match.boat.homePort} (waiting)",
+                                text = match.live?.displayLocation ?: "${match.boat.homePort} (waiting)",
                                 fontSize = 11.5.sp,
                                 color = colors.onSurfaceVariant,
                               )
@@ -767,6 +777,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
               totalCount = vessels.size,
               mooredCount = mooredCount,
               underwayCount = underwayCount,
+              needsWorkCount = needsWorkCount,
               offlineCount = offlineCount,
               userLocation = userLocation,
               distanceUnit = distanceUnit,
@@ -834,7 +845,24 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
       distanceUnit = distanceUnit,
       navApp = navApp,
       isPinned = selectedVessel.boat.mmsi in pinnedMmsis,
-      onTogglePin = { vm.togglePinBoat(selectedVessel.boat.mmsi) },
+      isWatched = selectedVessel.boat.mmsi in watchedMmsis,
+      onTogglePin = {
+        tapHaptic()
+        vm.togglePinBoat(selectedVessel.boat.mmsi)
+      },
+      onToggleWatch = {
+        tapHaptic()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+          ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+          notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        vm.toggleWatchBoat(selectedVessel.boat.mmsi)
+      },
+      onMaintStatusChange = { status ->
+        tapHaptic()
+        vm.updateMaintenanceStatus(selectedVessel.boat.mmsi, status)
+      },
       onDismiss = { vm.selectVessel(null) },
       onShowOnMap = {
         activeTab = 0
@@ -886,6 +914,7 @@ private fun FleetListScreen(
   totalCount: Int,
   mooredCount: Int,
   underwayCount: Int,
+  needsWorkCount: Int,
   offlineCount: Int,
   userLocation: Pair<Double, Double>?,
   distanceUnit: DistanceUnit,
@@ -986,6 +1015,7 @@ private fun FleetListScreen(
             StatusFilter.ALL -> totalCount
             StatusFilter.MOORED -> mooredCount
             StatusFilter.UNDERWAY -> underwayCount
+            StatusFilter.NEEDS_WORK -> needsWorkCount
             StatusFilter.OFFLINE -> offlineCount
           }
           FilterChip(
@@ -1125,7 +1155,7 @@ private fun VesselListCard(
         ) {
           Text(
             text = buildString {
-              append(vessel.live?.portZone ?: "${vessel.boat.homePort} (home)")
+              append(vessel.live?.displayLocation ?: "${vessel.boat.homePort} (home)")
               if (distText != null) append(" • $distText")
             },
             fontSize = 12.5.sp,
@@ -1136,6 +1166,29 @@ private fun VesselListCard(
             fontSize = 12.sp,
             color = colors.onSurfaceVariant,
           )
+        }
+
+        val maint = MaintStatus.fromCode(vessel.boat.maintStatus)
+        if (maint != MaintStatus.CLEAR) {
+          val mColor = when (maint) {
+            MaintStatus.NEEDS_SERVICE -> Color(0xFFEF4444)
+            MaintStatus.WAITING_PARTS -> UnderwayAmberDark
+            MaintStatus.IN_PROGRESS -> AccentBlueStrong
+            MaintStatus.CLEAR -> mooredColor()
+          }
+          Spacer(Modifier.height(5.dp))
+          Surface(
+            color = mColor.copy(alpha = 0.16f),
+            shape = RoundedCornerShape(6.dp),
+          ) {
+            Text(
+              text = maint.label.uppercase(),
+              color = mColor,
+              fontSize = 10.5.sp,
+              fontWeight = FontWeight.ExtraBold,
+              modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            )
+          }
         }
 
         if (vessel.boat.note.isNotBlank()) {
@@ -1187,7 +1240,10 @@ private fun VesselDetailSheet(
   distanceUnit: DistanceUnit,
   navApp: NavApp,
   isPinned: Boolean,
+  isWatched: Boolean,
   onTogglePin: () -> Unit,
+  onToggleWatch: () -> Unit,
+  onMaintStatusChange: (MaintStatus) -> Unit,
   onDismiss: () -> Unit,
   onShowOnMap: () -> Unit,
   onSaveNote: (String) -> Unit,
@@ -1224,12 +1280,21 @@ private fun VesselDetailSheet(
             color = colors.onSurfaceVariant,
           )
         }
-        IconButton(onClick = onTogglePin) {
-          Icon(
-            imageVector = if (isPinned) Icons.Default.Star else Icons.Default.StarBorder,
-            contentDescription = if (isPinned) "Unpin tug" else "Pin tug",
-            tint = if (isPinned) UnderwayAmberDark else colors.onSurfaceVariant,
-          )
+        Row {
+          IconButton(onClick = onToggleWatch) {
+            Icon(
+              imageVector = if (isWatched) Icons.Default.NotificationsActive else Icons.Default.Notifications,
+              contentDescription = if (isWatched) "Stop watching" else "Notify when moored",
+              tint = if (isWatched) colors.primary else colors.onSurfaceVariant,
+            )
+          }
+          IconButton(onClick = onTogglePin) {
+            Icon(
+              imageVector = if (isPinned) Icons.Default.Star else Icons.Default.StarBorder,
+              contentDescription = if (isPinned) "Unpin tug" else "Pin tug",
+              tint = if (isPinned) UnderwayAmberDark else colors.onSurfaceVariant,
+            )
+          }
         }
       }
 
@@ -1265,9 +1330,9 @@ private fun VesselDetailSheet(
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val distText = formatDistance(userLocation, vessel.live?.lat, vessel.live?.lon, distanceUnit)
         DetailField(
-          label = "Port / Area",
+          label = "Dock / Area",
           value = buildString {
-            append(vessel.live?.portZone ?: "${vessel.boat.homePort} (home)")
+            append(vessel.live?.displayLocation ?: "${vessel.boat.homePort} (home)")
             if (distText != null) append(" ($distText)")
           },
           modifier = Modifier.weight(1f),
@@ -1346,6 +1411,33 @@ private fun VesselDetailSheet(
       }
 
       HorizontalDivider(color = colors.outline.copy(alpha = 0.6f))
+
+      Text("Maintenance Status (Shared)", fontSize = 12.sp, color = colors.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+      val currentMaint = MaintStatus.fromCode(vessel.boat.maintStatus)
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        MaintStatus.entries.forEach { st ->
+          val chipColor = when (st) {
+            MaintStatus.CLEAR -> mooredColor()
+            MaintStatus.NEEDS_SERVICE -> Color(0xFFEF4444)
+            MaintStatus.WAITING_PARTS -> UnderwayAmberDark
+            MaintStatus.IN_PROGRESS -> AccentBlueStrong
+          }
+          FilterChip(
+            selected = currentMaint == st,
+            onClick = { onMaintStatusChange(st) },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = chipColor,
+              selectedLabelColor = Color.White,
+            ),
+            label = { Text(st.label, fontSize = 12.sp) },
+          )
+        }
+      }
 
       Text("Maintenance Note", fontSize = 12.sp, color = colors.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
       Row(

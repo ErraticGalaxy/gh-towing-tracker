@@ -188,6 +188,29 @@ class FleetRepository(context: Context) {
     }
   }
 
+  fun updateMaintenanceStatus(mmsi: String, status: MaintStatus) {
+    val idx = fleetList.indexOfFirst { it.mmsi == mmsi }
+    if (idx == -1) return
+    fleetList[idx] = fleetList[idx].copy(
+      maintStatus = status.code,
+      maintUpdatedMs = System.currentTimeMillis(),
+    )
+    saveFleet()
+    emitVessels()
+    if (relayUrl.isNotBlank()) {
+      scope.launch {
+        runCatching {
+          val payload = buildJsonObject { put("maintStatus", JsonPrimitive(status.code)) }.toString()
+          val req = Request.Builder()
+            .url("$relayUrl/api/fleet/$mmsi/note")
+            .put(payload.toRequestBody("application/json".toMediaType()))
+            .build()
+          okHttp.newCall(req).execute().close()
+        }
+      }
+    }
+  }
+
   fun removeBoat(mmsi: String) {
     fleetList.removeAll { it.mmsi == mmsi }
     telemetry.remove(mmsi)

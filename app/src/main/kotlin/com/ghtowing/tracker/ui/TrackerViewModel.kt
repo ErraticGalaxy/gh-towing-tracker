@@ -1,15 +1,24 @@
 package com.ghtowing.tracker.ui
 
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.location.Location
+import android.os.Build
+import androidx.core.app.NotificationCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ghtowing.tracker.BuildConfig
+import com.ghtowing.tracker.MainActivity
+import com.ghtowing.tracker.R
 import com.ghtowing.tracker.data.AppUpdater
 import com.ghtowing.tracker.data.ConnectionMode
 import com.ghtowing.tracker.data.ConnectionState
 import com.ghtowing.tracker.data.FleetRepository
+import com.ghtowing.tracker.data.MaintStatus
 import com.ghtowing.tracker.data.MapTileStyle
 import com.ghtowing.tracker.data.UpdateInfo
 import com.ghtowing.tracker.data.UpdateUiState
@@ -26,6 +35,7 @@ enum class StatusFilter(val label: String) {
   ALL("All"),
   MOORED("Moored"),
   UNDERWAY("Underway"),
+  NEEDS_WORK("Needs Work"),
   OFFLINE("No Signal"),
 }
 
@@ -117,6 +127,13 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
   )
   val pinnedMmsis: StateFlow<Set<String>> = _pinnedMmsis.asStateFlow()
 
+  private val _watchedMmsis = MutableStateFlow<Set<String>>(
+    prefs.getStringSet(KEY_WATCHED_MMSIS, emptySet())?.toSet() ?: emptySet()
+  )
+  val watchedMmsis: StateFlow<Set<String>> = _watchedMmsis.asStateFlow()
+
+  private val prevCategories = mutableMapOf<String, VesselStatusCategory>()
+
   private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
   val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
   private var lastUpdateCheckMs: Long = 0L
@@ -161,8 +178,65 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
   val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
   init {
+    ensureNotificationChannel()
     if (updater.getUpdateUrl().isNotBlank()) {
       checkForUpdates(silentIfUpToDate = true, retryOnce = true)
+    }
+    // Watch for watched boats transitioning from UNDERWAY -> MOORED
+    viewModelScope.launch {
+      vessels.collect { list ->
+        val watched = _watchedMmsis.value
+        for (v in list) {
+          val mmsi = v.boat.mmsi
+          val prev = prevCategories[mmsi]
+          val cur = v.category
+          if (mmsi in watched && prev == VesselStatusCategory.UNDERWAY && cur == VesselStatusCategory.MOORED) {
+            fireMooredNotification(v)
+            toggleWatchBoat(mmsi)
+          }
+          prevCategories[mmsi] = cur
+        }
+      }
+    }
+  }
+
+  private fun ensureNotificationChannel() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val nm = getApplication<Application>().getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+      val channel = NotificationChannel(
+        CHANNEL_MOORED,
+        "Tugboat Moored Alerts",
+        NotificationManager.IMPORTANCE_HIGH,
+      ).apply {
+        description = "Alerts when a watched G&H tugboat ties up at a dock"
+      }
+      nm?.createNotificationChannel(channel)
+    }
+  }
+
+  private fun fireMooredNotification(vessel: VesselState) {
+    runCatching {
+      val app = getApplication<Application>()
+      val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+      val loc = vessel.live?.displayLocation ?: vessel.boat.homePort
+      val openIntent = Intent(app, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+      }
+      val pi = PendingIntent.getActivity(
+        app,
+        vessel.boat.mmsi.hashCode(),
+        openIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+      val notif = NotificationCompat.Builder(app, CHANNEL_MOORED)
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle("${vessel.boat.name} just moored!")
+        .setContentText("Tied up at $loc — tap to open & get directions.")
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setAutoCancel(true)
+        .setContentIntent(pi)
+        .build()
+      nm.notify(vessel.boat.mmsi.hashCode(), notif)
     }
   }
 
@@ -216,6 +290,17 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     if (!next.add(mmsi)) next.remove(mmsi)
     _pinnedMmsis.value = next
     prefs.edit().putStringSet(KEY_PINNED_MMSIS, next).apply()
+  }
+
+  fun toggleWatchBoat(mmsi: String) {
+    val next = _watchedMmsis.value.toMutableSet()
+    if (!next.add(mmsi)) next.remove(mmsi)
+    _watchedMmsis.value = next
+    prefs.edit().putStringSet(KEY_WATCHED_MMSIS, next).apply()
+  }
+
+  fun updateMaintenanceStatus(mmsi: String, status: MaintStatus) {
+    repository.updateMaintenanceStatus(mmsi, status)
   }
 
   fun onAppResumed() {
@@ -367,15 +452,18 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         StatusFilter.ALL -> true
         StatusFilter.MOORED -> v.category == VesselStatusCategory.MOORED
         StatusFilter.UNDERWAY -> v.category == VesselStatusCategory.UNDERWAY
+        StatusFilter.NEEDS_WORK -> MaintStatus.fromCode(v.boat.maintStatus) != MaintStatus.CLEAR
         StatusFilter.OFFLINE -> v.category == VesselStatusCategory.OFFLINE
       }
       val vesselPort = v.live?.portZone ?: v.boat.homePort
+      val vesselDock = v.live?.displayLocation ?: vesselPort
       val matchesPort = port == "All Texas Ports" || vesselPort == port
       val matchesQuery = q.isEmpty() ||
         v.boat.name.lowercase().contains(q) ||
         v.boat.mmsi.contains(q) ||
         v.boat.vesselClass.lowercase().contains(q) ||
         vesselPort.lowercase().contains(q) ||
+        vesselDock.lowercase().contains(q) ||
         v.boat.note.lowercase().contains(q)
 
       matchesStatus && matchesPort && matchesQuery
@@ -422,5 +510,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     private const val KEY_DISTANCE_UNIT = "distance_unit"
     private const val KEY_NAV_APP = "nav_app"
     private const val KEY_PINNED_MMSIS = "pinned_mmsis"
+    private const val KEY_WATCHED_MMSIS = "watched_mmsis"
+    private const val CHANNEL_MOORED = "gh_moored_alerts"
   }
 }

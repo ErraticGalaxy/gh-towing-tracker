@@ -7,6 +7,24 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+enum class MaintStatus(val code: String, val label: String) {
+  CLEAR("CLEAR", "Clear"),
+  NEEDS_SERVICE("NEEDS_SERVICE", "Needs Service"),
+  WAITING_PARTS("WAITING_PARTS", "Waiting Parts"),
+  IN_PROGRESS("IN_PROGRESS", "In Progress");
+
+  companion object {
+    fun fromCode(code: String?): MaintStatus = entries.firstOrNull { it.code == code } ?: CLEAR
+  }
+}
+
+@Serializable
+data class TrailPoint(
+  val lat: Double,
+  val lon: Double,
+  val ts: Long = 0L,
+)
+
 @Serializable
 data class TugBoat(
   val name: String,
@@ -16,6 +34,8 @@ data class TugBoat(
   val owner: String = "G&H Towing",
   val homePort: String = "Houston Ship Channel",
   val note: String = "",
+  val maintStatus: String = "CLEAR",
+  val maintUpdatedMs: Long = 0L,
 )
 
 @Serializable
@@ -29,10 +49,15 @@ data class LivePosition(
   val isStationary: Boolean,
   val stationarySinceMs: Long?,
   val portZone: String,
+  val dockZone: String = "",
+  val trail: List<TrailPoint> = emptyList(),
   val lastSeenMs: Long,
   val source: String, // "live" or "demo"
   val isCached: Boolean = false, // true = loaded from last-known disk cache, waiting for fresh ping
-)
+) {
+  val displayLocation: String
+    get() = dockZone.ifBlank { portZone }
+}
 
 enum class VesselStatusCategory {
   MOORED,
