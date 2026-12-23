@@ -137,7 +137,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
   private val _selectedMmsi = MutableStateFlow<String?>(null)
   val selectedMmsi: StateFlow<String?> = _selectedMmsi.asStateFlow()
 
-  private val _mapStyle = MutableStateFlow(MapTileStyle.SATELLITE)
+  private val _mapStyle = MutableStateFlow(MapTileStyle.STREET)
   val mapStyle: StateFlow<MapTileStyle> = _mapStyle.asStateFlow()
 
   private val _cameraMove = MutableStateFlow<CameraMove?>(null)

@@ -333,16 +333,20 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
         else -> Unit
       }
 
-      // Live AIS Sync Progress Bar (reassures crew while moored tugs check in every ~3 min)
+      // Live AIS Sync Progress Bar (prominent card so crew always sees sync status on Map & Fleet)
       if (connection.mode == ConnectionMode.LIVE && vessels.isNotEmpty() && freshCount < vessels.size) {
         Surface(
-          color = colors.surfaceVariant,
-          modifier = Modifier.fillMaxWidth(),
+          color = colors.surface,
+          border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.45f)),
+          shape = RoundedCornerShape(10.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         ) {
           Column(
             modifier = Modifier
               .fillMaxWidth()
-              .padding(horizontal = 12.dp, vertical = 6.dp),
+              .padding(horizontal = 12.dp, vertical = 8.dp),
           ) {
             Row(
               modifier = Modifier.fillMaxWidth(),
@@ -351,34 +355,44 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
             ) {
               Text(
                 text = if (cachedCount > 0) {
-                  "Live AIS: $freshCount/${vessels.size} refreshed • $cachedCount showing last known (updating soon)"
+                  "Live AIS: $freshCount/${vessels.size} live • $cachedCount last known"
                 } else {
-                  "Syncing live AIS ($freshCount/${vessels.size}) • Moored tugs ping every ~3 min"
+                  "Syncing live AIS: $freshCount/${vessels.size} boats"
                 },
-                fontSize = 11.5.sp,
-                color = colors.onSurfaceVariant,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
               )
+              Spacer(Modifier.width(8.dp))
+              Text(
+                text = "Moored ~3m ping",
+                fontSize = 11.sp,
+                color = colors.primary,
+                fontWeight = FontWeight.Medium,
+              )
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(6.dp))
             if (freshCount == 0) {
               LinearProgressIndicator(
                 modifier = Modifier
                   .fillMaxWidth()
-                  .height(3.dp),
+                  .height(5.dp)
+                  .clip(RoundedCornerShape(999.dp)),
                 color = colors.primary,
-                trackColor = colors.outline.copy(alpha = 0.4f),
+                trackColor = colors.outline.copy(alpha = 0.45f),
               )
             } else {
               LinearProgressIndicator(
-                progress = { (freshCount.toFloat() / vessels.size.toFloat()).coerceIn(0.05f, 1f) },
+                progress = { (freshCount.toFloat() / vessels.size.toFloat()).coerceIn(0.06f, 1f) },
                 modifier = Modifier
                   .fillMaxWidth()
-                  .height(3.dp),
+                  .height(5.dp)
+                  .clip(RoundedCornerShape(999.dp)),
                 color = mooredColor(),
-                trackColor = colors.outline.copy(alpha = 0.4f),
+                trackColor = colors.outline.copy(alpha = 0.45f),
               )
             }
           }
