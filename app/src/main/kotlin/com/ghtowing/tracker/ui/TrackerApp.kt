@@ -247,6 +247,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
   val themeMode by vm.themeMode.collectAsState()
   val defaultHomePort by vm.defaultHomePort.collectAsState()
   val keepScreenAwake by vm.keepScreenAwake.collectAsState()
+  val hapticFeedbackEnabled by vm.hapticFeedbackEnabled.collectAsState()
   val showMapLabels by vm.showMapLabels.collectAsState()
   val defaultMapStyle by vm.defaultMapStyle.collectAsState()
   val distanceUnit by vm.distanceUnit.collectAsState()
@@ -268,6 +269,12 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
 
   val mapVessels = remember(vessels, mapMooredOnly) {
     if (mapMooredOnly) vessels.filter { it.category == VesselStatusCategory.MOORED } else vessels
+  }
+
+  fun tapHaptic() {
+    if (hapticFeedbackEnabled) {
+      haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
   }
 
   val pulse = rememberInfiniteTransition(label = "livePulse")
@@ -575,7 +582,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
                             modifier = Modifier
                               .fillMaxWidth()
                               .clickable {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                tapHaptic()
                                 mapSearchQuery = ""
                                 vm.selectVessel(match.boat.mmsi, panToVessel = true)
                               }
@@ -624,7 +631,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
                   val green = mooredColor()
                   Surface(
                     onClick = {
-                      haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                      tapHaptic()
                       vm.toggleMapMooredOnly()
                     },
                     shape = RoundedCornerShape(999.dp),
@@ -646,7 +653,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
                   QuickPorts.list.forEach { port ->
                     Surface(
                       onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        tapHaptic()
                         vm.jumpToPort(port)
                       },
                       shape = RoundedCornerShape(999.dp),
@@ -676,7 +683,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
                 val isRotated = mapBearing > 1f && mapBearing < 359f
                 SmallFloatingActionButton(
                   onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    tapHaptic()
                     vm.triggerResetNorth()
                   },
                   containerColor = if (isRotated) AccentBlueStrong else colors.surface.copy(alpha = 0.96f),
@@ -773,13 +780,13 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
               onStatusChange = vm::setStatusFilter,
               onPortChange = vm::setPortFilter,
               onToggleNearest = {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                tapHaptic()
                 vm.toggleSortByNearest()
               },
               onRefresh = vm::refreshFleet,
               onSelectBoat = { mmsi -> vm.selectVessel(mmsi, panToVessel = false) },
               onTogglePin = { mmsi ->
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                tapHaptic()
                 vm.togglePinBoat(mmsi)
               },
               onNavigateBoat = { vessel ->
@@ -796,6 +803,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
               themeMode = themeMode,
               defaultHomePort = defaultHomePort,
               keepScreenAwake = keepScreenAwake,
+              hapticFeedbackEnabled = hapticFeedbackEnabled,
               showMapLabels = showMapLabels,
               defaultMapStyle = defaultMapStyle,
               distanceUnit = distanceUnit,
@@ -804,6 +812,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
               onThemeChange = vm::setThemeMode,
               onHomePortChange = vm::setDefaultHomePort,
               onKeepAwakeChange = vm::setKeepScreenAwake,
+              onHapticsChange = vm::setHapticFeedbackEnabled,
               onShowLabelsChange = vm::setShowMapLabels,
               onDefaultMapStyleChange = vm::setDefaultMapStyle,
               onDistanceUnitChange = vm::setDistanceUnit,
@@ -959,6 +968,19 @@ private fun FleetListScreen(
           .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
+        if (userLocation != null) {
+          FilterChip(
+            selected = sortByNearest,
+            onClick = onToggleNearest,
+            leadingIcon = { Icon(Icons.Default.NearMe, contentDescription = null, modifier = Modifier.size(14.dp)) },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = mooredColor(),
+              selectedLabelColor = Color.White,
+              selectedLeadingIconColor = Color.White,
+            ),
+            label = { Text("Nearest", fontSize = 12.sp) },
+          )
+        }
         StatusFilter.entries.forEach { f ->
           val count = when (f) {
             StatusFilter.ALL -> totalCount
@@ -974,19 +996,6 @@ private fun FleetListScreen(
               selectedLabelColor = Color.White,
             ),
             label = { Text("${f.label} ($count)", fontSize = 12.sp) },
-          )
-        }
-        if (userLocation != null) {
-          FilterChip(
-            selected = sortByNearest,
-            onClick = onToggleNearest,
-            leadingIcon = { Icon(Icons.Default.NearMe, contentDescription = null, modifier = Modifier.size(14.dp)) },
-            colors = FilterChipDefaults.filterChipColors(
-              selectedContainerColor = mooredColor(),
-              selectedLabelColor = Color.White,
-              selectedLeadingIconColor = Color.White,
-            ),
-            label = { Text("Nearest", fontSize = 12.sp) },
           )
         }
       }
@@ -1399,6 +1408,7 @@ private fun SettingsScreen(
   themeMode: AppThemeMode,
   defaultHomePort: String,
   keepScreenAwake: Boolean,
+  hapticFeedbackEnabled: Boolean,
   showMapLabels: Boolean,
   defaultMapStyle: MapTileStyle,
   distanceUnit: DistanceUnit,
@@ -1407,6 +1417,7 @@ private fun SettingsScreen(
   onThemeChange: (AppThemeMode) -> Unit,
   onHomePortChange: (String) -> Unit,
   onKeepAwakeChange: (Boolean) -> Unit,
+  onHapticsChange: (Boolean) -> Unit,
   onShowLabelsChange: (Boolean) -> Unit,
   onDefaultMapStyleChange: (MapTileStyle) -> Unit,
   onDistanceUnitChange: (DistanceUnit) -> Unit,
@@ -1551,6 +1562,19 @@ private fun SettingsScreen(
             Text("Prevents phone locking while mounted in truck", fontSize = 12.sp, color = colors.onSurfaceVariant)
           }
           Switch(checked = keepScreenAwake, onCheckedChange = onKeepAwakeChange)
+        }
+
+        // Haptic Feedback Toggle
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text("Haptic Feedback", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+            Text("Subtle vibration on map & fleet taps", fontSize = 12.sp, color = colors.onSurfaceVariant)
+          }
+          Switch(checked = hapticFeedbackEnabled, onCheckedChange = onHapticsChange)
         }
       }
     }

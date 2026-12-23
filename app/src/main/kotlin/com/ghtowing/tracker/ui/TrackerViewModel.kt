@@ -90,6 +90,9 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
   private val _keepScreenAwake = MutableStateFlow(prefs.getBoolean(KEY_KEEP_AWAKE, false))
   val keepScreenAwake: StateFlow<Boolean> = _keepScreenAwake.asStateFlow()
 
+  private val _hapticFeedbackEnabled = MutableStateFlow(prefs.getBoolean(KEY_HAPTICS, true))
+  val hapticFeedbackEnabled: StateFlow<Boolean> = _hapticFeedbackEnabled.asStateFlow()
+
   private val _showMapLabels = MutableStateFlow(prefs.getBoolean(KEY_SHOW_LABELS, true))
   val showMapLabels: StateFlow<Boolean> = _showMapLabels.asStateFlow()
 
@@ -180,6 +183,11 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
   fun setKeepScreenAwake(enabled: Boolean) {
     _keepScreenAwake.value = enabled
     prefs.edit().putBoolean(KEY_KEEP_AWAKE, enabled).apply()
+  }
+
+  fun setHapticFeedbackEnabled(enabled: Boolean) {
+    _hapticFeedbackEnabled.value = enabled
+    prefs.edit().putBoolean(KEY_HAPTICS, enabled).apply()
   }
 
   fun setShowMapLabels(show: Boolean) {
@@ -408,6 +416,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     private const val KEY_THEME = "app_theme_mode"
     private const val KEY_HOME_PORT = "default_home_port"
     private const val KEY_KEEP_AWAKE = "keep_screen_awake"
+    private const val KEY_HAPTICS = "haptic_feedback_enabled"
     private const val KEY_SHOW_LABELS = "show_map_labels"
     private const val KEY_DEFAULT_MAP_STYLE = "default_map_style"
     private const val KEY_DISTANCE_UNIT = "distance_unit"
