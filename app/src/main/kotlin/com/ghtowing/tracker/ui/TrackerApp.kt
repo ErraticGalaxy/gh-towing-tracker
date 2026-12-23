@@ -95,6 +95,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
@@ -281,7 +283,9 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
         is UpdateUiState.Available -> {
           Surface(
             color = AccentBlueStrong,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+              .fillMaxWidth()
+              .zIndex(11f),
           ) {
             Row(
               modifier = Modifier
@@ -341,6 +345,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
           shape = RoundedCornerShape(10.dp),
           modifier = Modifier
             .fillMaxWidth()
+            .zIndex(10f)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         ) {
           Column(
@@ -404,12 +409,17 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
         transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
         modifier = Modifier
           .fillMaxWidth()
-          .weight(1f),
+          .weight(1f)
+          .clipToBounds(),
         label = "tabTransition",
       ) { tab ->
         when (tab) {
           0 -> {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+              modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds(),
+            ) {
               FleetMapView(
                 vessels = mapVessels,
                 selectedMmsi = selectedMmsi,
@@ -418,7 +428,9 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
                 fitBoundsTrigger = fitBoundsTrigger,
                 onSelectVessel = { mmsi -> vm.selectVessel(mmsi, panToVessel = false) },
                 onCameraMoveHandled = { vm.clearCameraMove() },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                  .fillMaxSize()
+                  .clipToBounds(),
               )
 
               // Quick-jump port bar across the top of the map

@@ -73,6 +73,8 @@ fun FleetMapView(
   val context = LocalContext.current
   val mapView = remember {
     MapView(context).apply {
+      clipToOutline = true
+      clipChildren = true
       setMultiTouchControls(true)
       isTilesScaledToDpi = true
       controller.setZoom(9.5)
