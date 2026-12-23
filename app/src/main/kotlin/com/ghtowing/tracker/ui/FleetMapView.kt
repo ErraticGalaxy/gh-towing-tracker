@@ -58,8 +58,10 @@ fun FleetMapView(
   mapStyle: MapTileStyle,
   cameraMove: CameraMove?,
   fitBoundsTrigger: Int,
+  resetNorthTrigger: Int,
   onSelectVessel: (String) -> Unit,
   onCameraMoveHandled: () -> Unit,
+  onBearingChanged: (Float) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -74,6 +76,21 @@ fun FleetMapView(
   }
 
   val iconCache = remember { mutableMapOf<MarkerVisualKey, BitmapDescriptor>() }
+
+  LaunchedEffect(cameraPositionState.position.bearing) {
+    onBearingChanged(cameraPositionState.position.bearing)
+  }
+
+  LaunchedEffect(resetNorthTrigger) {
+    if (resetNorthTrigger > 0) {
+      val cur = cameraPositionState.position
+      val northPos = CameraPosition.Builder(cur)
+        .bearing(0f)
+        .tilt(0f)
+        .build()
+      cameraPositionState.animate(CameraUpdateFactory.newCameraPosition(northPos), 350)
+    }
+  }
 
   LaunchedEffect(cameraMove) {
     if (cameraMove != null) {
@@ -119,7 +136,7 @@ fun FleetMapView(
   val uiSettings = remember {
     MapUiSettings(
       zoomControlsEnabled = false,
-      compassEnabled = true,
+      compassEnabled = false,
       mapToolbarEnabled = false,
       myLocationButtonEnabled = false,
     )

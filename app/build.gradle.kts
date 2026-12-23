@@ -29,8 +29,8 @@ android {
     applicationId = "com.ghtowing.tracker"
     minSdk = 26
     targetSdk = 36
-    versionCode = 5
-    versionName = "0.5-alpha"
+    versionCode = 6
+    versionName = "0.6-alpha"
     buildConfigField("String", "AISSTREAM_API_KEY", "\"$bakedAisKey\"")
     buildConfigField("String", "UPDATE_URL", "\"$bakedUpdateUrl\"")
     manifestPlaceholders["MAPS_API_KEY"] = bakedMapsKey

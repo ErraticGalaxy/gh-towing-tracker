@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -96,6 +97,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -147,6 +149,8 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
   val mapMooredOnly by vm.mapMooredOnly.collectAsState()
   val cameraMove by vm.cameraMove.collectAsState()
   val fitBoundsTrigger by vm.fitBoundsTrigger.collectAsState()
+  val resetNorthTrigger by vm.resetNorthTrigger.collectAsState()
+  val mapBearing by vm.mapBearing.collectAsState()
   val searchQuery by vm.searchQuery.collectAsState()
   val statusFilter by vm.statusFilter.collectAsState()
   val portFilter by vm.portFilter.collectAsState()
@@ -426,8 +430,10 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
                 mapStyle = mapStyle,
                 cameraMove = cameraMove,
                 fitBoundsTrigger = fitBoundsTrigger,
+                resetNorthTrigger = resetNorthTrigger,
                 onSelectVessel = { mmsi -> vm.selectVessel(mmsi, panToVessel = false) },
                 onCameraMoveHandled = { vm.clearCameraMove() },
+                onBearingChanged = { vm.setMapBearing(it) },
                 modifier = Modifier
                   .fillMaxSize()
                   .clipToBounds(),
@@ -479,7 +485,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
                 }
               }
 
-              // Bottom-right map controls (Satellite / Street + Fit All)
+              // Bottom-right map controls (Snap North + Satellite/Street + Fit All)
               Column(
                 modifier = Modifier
                   .align(Alignment.BottomEnd)
@@ -487,6 +493,32 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.End,
               ) {
+                val isRotated = mapBearing > 1f && mapBearing < 359f
+                SmallFloatingActionButton(
+                  onClick = { vm.triggerResetNorth() },
+                  containerColor = if (isRotated) AccentBlueStrong else colors.surface.copy(alpha = 0.96f),
+                  contentColor = if (isRotated) Color.White else colors.onSurface,
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Icon(
+                      Icons.Default.Navigation,
+                      contentDescription = "Face North",
+                      modifier = Modifier
+                        .size(18.dp)
+                        .rotate(-mapBearing),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                      text = "N",
+                      fontSize = 12.sp,
+                      fontWeight = FontWeight.ExtraBold,
+                    )
+                  }
+                }
+
                 SmallFloatingActionButton(
                   onClick = {
                     val next = if (mapStyle == MapTileStyle.SATELLITE) MapTileStyle.STREET else MapTileStyle.SATELLITE

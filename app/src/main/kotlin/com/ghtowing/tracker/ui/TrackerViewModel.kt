@@ -146,6 +146,12 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
   private val _fitBoundsTrigger = MutableStateFlow(0)
   val fitBoundsTrigger: StateFlow<Int> = _fitBoundsTrigger.asStateFlow()
 
+  private val _resetNorthTrigger = MutableStateFlow(0)
+  val resetNorthTrigger: StateFlow<Int> = _resetNorthTrigger.asStateFlow()
+
+  private val _mapBearing = MutableStateFlow(0f)
+  val mapBearing: StateFlow<Float> = _mapBearing.asStateFlow()
+
   fun setSearchQuery(q: String) {
     _searchQuery.value = q
   }
@@ -182,6 +188,14 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
 
   fun triggerFitFleet() {
     _fitBoundsTrigger.value += 1
+  }
+
+  fun triggerResetNorth() {
+    _resetNorthTrigger.value += 1
+  }
+
+  fun setMapBearing(bearing: Float) {
+    _mapBearing.value = bearing
   }
 
   fun setMapStyle(style: MapTileStyle) {
