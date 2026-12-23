@@ -28,9 +28,29 @@ enum class StatusFilter(val label: String) {
   OFFLINE("No Signal"),
 }
 
+enum class DistanceUnit(val key: String, val label: String, val shortUnit: String) {
+  MILES("mi", "Miles (mi)", "mi"),
+  NAUTICAL_MILES("nm", "Nautical (nm)", "nm");
+
+  companion object {
+    fun fromKey(key: String?): DistanceUnit = entries.firstOrNull { it.key == key } ?: MILES
+  }
+}
+
+enum class NavApp(val key: String, val label: String) {
+  GOOGLE_MAPS("gmaps", "Google Maps"),
+  WAZE("waze", "Waze");
+
+  companion object {
+    fun fromKey(key: String?): NavApp = entries.firstOrNull { it.key == key } ?: GOOGLE_MAPS
+  }
+}
+
 data class QuickPort(val label: String, val lat: Double, val lon: Double, val zoom: Double)
 
 object QuickPorts {
+  val allOverview = QuickPort("All Ports", 29.45, -95.05, 9.5)
+
   val list = listOf(
     QuickPort("Houston", 29.732, -95.125, 11.5),
     QuickPort("Galveston", 29.318, -94.792, 12.8),
@@ -39,6 +59,11 @@ object QuickPorts {
     QuickPort("Corpus", 27.822, -97.260, 11.2),
     QuickPort("Brownsville", 25.952, -97.400, 12.8),
   )
+
+  val homePortChoices = listOf(allOverview) + list
+
+  fun findByLabel(label: String?): QuickPort =
+    homePortChoices.firstOrNull { it.label == label } ?: allOverview
 }
 
 class TrackerViewModel(application: Application) : AndroidViewModel(application) {
@@ -52,18 +77,130 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
   val appVersionName: String = BuildConfig.VERSION_NAME
 
   private val _themeMode = MutableStateFlow(
-    AppThemeMode.fromKey(prefs.getString("app_theme_mode", AppThemeMode.BLACK.key))
+    AppThemeMode.fromKey(prefs.getString(KEY_THEME, AppThemeMode.BLACK.key))
   )
   val themeMode: StateFlow<AppThemeMode> = _themeMode.asStateFlow()
+
+  private val _defaultHomePort = MutableStateFlow(
+    prefs.getString(KEY_HOME_PORT, QuickPorts.allOverview.label) ?: QuickPorts.allOverview.label
+  )
+  val defaultHomePort: StateFlow<String> = _defaultHomePort.asStateFlow()
+
+  private val _keepScreenAwake = MutableStateFlow(prefs.getBoolean(KEY_KEEP_AWAKE, false))
+  val keepScreenAwake: StateFlow<Boolean> = _keepScreenAwake.asStateFlow()
+
+  private val _showMapLabels = MutableStateFlow(prefs.getBoolean(KEY_SHOW_LABELS, true))
+  val showMapLabels: StateFlow<Boolean> = _showMapLabels.asStateFlow()
+
+  private val _defaultMapStyle = MutableStateFlow(
+    if (prefs.getString(KEY_DEFAULT_MAP_STYLE, "street") == "satellite") MapTileStyle.SATELLITE
+    else MapTileStyle.STREET
+  )
+  val defaultMapStyle: StateFlow<MapTileStyle> = _defaultMapStyle.asStateFlow()
+
+  private val _distanceUnit = MutableStateFlow(
+    DistanceUnit.fromKey(prefs.getString(KEY_DISTANCE_UNIT, DistanceUnit.MILES.key))
+  )
+  val distanceUnit: StateFlow<DistanceUnit> = _distanceUnit.asStateFlow()
+
+  private val _navApp = MutableStateFlow(
+    NavApp.fromKey(prefs.getString(KEY_NAV_APP, NavApp.GOOGLE_MAPS.key))
+  )
+  val navApp: StateFlow<NavApp> = _navApp.asStateFlow()
+
+  private val _pinnedMmsis = MutableStateFlow<Set<String>>(
+    prefs.getStringSet(KEY_PINNED_MMSIS, emptySet())?.toSet() ?: emptySet()
+  )
+  val pinnedMmsis: StateFlow<Set<String>> = _pinnedMmsis.asStateFlow()
 
   private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
   val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
   private var lastUpdateCheckMs: Long = 0L
 
+  private val _searchQuery = MutableStateFlow("")
+  val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+  private val _statusFilter = MutableStateFlow(StatusFilter.ALL)
+  val statusFilter: StateFlow<StatusFilter> = _statusFilter.asStateFlow()
+
+  private val _portFilter = MutableStateFlow("All Texas Ports")
+  val portFilter: StateFlow<String> = _portFilter.asStateFlow()
+
+  private val _mapMooredOnly = MutableStateFlow(false)
+  val mapMooredOnly: StateFlow<Boolean> = _mapMooredOnly.asStateFlow()
+
+  private val _selectedMmsi = MutableStateFlow<String?>(null)
+  val selectedMmsi: StateFlow<String?> = _selectedMmsi.asStateFlow()
+
+  private val _mapStyle = MutableStateFlow(_defaultMapStyle.value)
+  val mapStyle: StateFlow<MapTileStyle> = _mapStyle.asStateFlow()
+
+  private val _cameraMove = MutableStateFlow<CameraMove?>(null)
+  val cameraMove: StateFlow<CameraMove?> = _cameraMove.asStateFlow()
+
+  private val _fitBoundsTrigger = MutableStateFlow(0)
+  val fitBoundsTrigger: StateFlow<Int> = _fitBoundsTrigger.asStateFlow()
+
+  private val _resetNorthTrigger = MutableStateFlow(0)
+  val resetNorthTrigger: StateFlow<Int> = _resetNorthTrigger.asStateFlow()
+
+  private val _mapBearing = MutableStateFlow(0f)
+  val mapBearing: StateFlow<Float> = _mapBearing.asStateFlow()
+
+  private val _userLocation = MutableStateFlow<Pair<Double, Double>?>(null)
+  val userLocation: StateFlow<Pair<Double, Double>?> = _userLocation.asStateFlow()
+
   init {
     if (updater.getUpdateUrl().isNotBlank()) {
       checkForUpdates(silentIfUpToDate = true, retryOnce = true)
     }
+  }
+
+  fun initialHomePort(): QuickPort = QuickPorts.findByLabel(_defaultHomePort.value)
+
+  fun setThemeMode(mode: AppThemeMode) {
+    _themeMode.value = mode
+    prefs.edit().putString(KEY_THEME, mode.key).apply()
+  }
+
+  fun setDefaultHomePort(portLabel: String) {
+    _defaultHomePort.value = portLabel
+    prefs.edit().putString(KEY_HOME_PORT, portLabel).apply()
+    val port = QuickPorts.findByLabel(portLabel)
+    _cameraMove.value = CameraMove(port.lat, port.lon, port.zoom)
+  }
+
+  fun setKeepScreenAwake(enabled: Boolean) {
+    _keepScreenAwake.value = enabled
+    prefs.edit().putBoolean(KEY_KEEP_AWAKE, enabled).apply()
+  }
+
+  fun setShowMapLabels(show: Boolean) {
+    _showMapLabels.value = show
+    prefs.edit().putBoolean(KEY_SHOW_LABELS, show).apply()
+  }
+
+  fun setDefaultMapStyle(style: MapTileStyle) {
+    _defaultMapStyle.value = style
+    _mapStyle.value = style
+    prefs.edit().putString(KEY_DEFAULT_MAP_STYLE, if (style == MapTileStyle.SATELLITE) "satellite" else "street").apply()
+  }
+
+  fun setDistanceUnit(unit: DistanceUnit) {
+    _distanceUnit.value = unit
+    prefs.edit().putString(KEY_DISTANCE_UNIT, unit.key).apply()
+  }
+
+  fun setNavApp(app: NavApp) {
+    _navApp.value = app
+    prefs.edit().putString(KEY_NAV_APP, app.key).apply()
+  }
+
+  fun togglePinBoat(mmsi: String) {
+    val next = _pinnedMmsis.value.toMutableSet()
+    if (!next.add(mmsi)) next.remove(mmsi)
+    _pinnedMmsis.value = next
+    prefs.edit().putStringSet(KEY_PINNED_MMSIS, next).apply()
   }
 
   fun onAppResumed() {
@@ -74,17 +211,6 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     if (updater.getUpdateUrl().isNotBlank()) {
       checkForUpdates(silentIfUpToDate = true, retryOnce = false)
     }
-  }
-
-  fun setThemeMode(mode: AppThemeMode) {
-    _themeMode.value = mode
-    prefs.edit().putString("app_theme_mode", mode.key).apply()
-  }
-
-  fun getUpdateUrl(): String = updater.getUpdateUrl()
-
-  fun saveUpdateUrl(url: String) {
-    updater.saveUpdateUrl(url)
   }
 
   fun checkForUpdates(silentIfUpToDate: Boolean = false, retryOnce: Boolean = false) {
@@ -133,39 +259,6 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
   fun dismissUpdateBanner() {
     _updateState.value = UpdateUiState.Idle
   }
-
-  private val _searchQuery = MutableStateFlow("")
-  val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
-
-  private val _statusFilter = MutableStateFlow(StatusFilter.ALL)
-  val statusFilter: StateFlow<StatusFilter> = _statusFilter.asStateFlow()
-
-  private val _portFilter = MutableStateFlow("All Texas Ports")
-  val portFilter: StateFlow<String> = _portFilter.asStateFlow()
-
-  private val _mapMooredOnly = MutableStateFlow(false)
-  val mapMooredOnly: StateFlow<Boolean> = _mapMooredOnly.asStateFlow()
-
-  private val _selectedMmsi = MutableStateFlow<String?>(null)
-  val selectedMmsi: StateFlow<String?> = _selectedMmsi.asStateFlow()
-
-  private val _mapStyle = MutableStateFlow(MapTileStyle.STREET)
-  val mapStyle: StateFlow<MapTileStyle> = _mapStyle.asStateFlow()
-
-  private val _cameraMove = MutableStateFlow<CameraMove?>(null)
-  val cameraMove: StateFlow<CameraMove?> = _cameraMove.asStateFlow()
-
-  private val _fitBoundsTrigger = MutableStateFlow(0)
-  val fitBoundsTrigger: StateFlow<Int> = _fitBoundsTrigger.asStateFlow()
-
-  private val _resetNorthTrigger = MutableStateFlow(0)
-  val resetNorthTrigger: StateFlow<Int> = _resetNorthTrigger.asStateFlow()
-
-  private val _mapBearing = MutableStateFlow(0f)
-  val mapBearing: StateFlow<Float> = _mapBearing.asStateFlow()
-
-  private val _userLocation = MutableStateFlow<Pair<Double, Double>?>(null)
-  val userLocation: StateFlow<Pair<Double, Double>?> = _userLocation.asStateFlow()
 
   fun setSearchQuery(q: String) {
     _searchQuery.value = q
@@ -226,11 +319,6 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     _mapStyle.value = style
   }
 
-  fun getSavedApiKey(): String = repository.getSavedApiKey()
-
-  fun saveSettings(apiKey: String?, mode: ConnectionMode): String? =
-    repository.updateSettings(apiKey, mode)
-
   fun addBoat(name: String, mmsi: String, vesselClass: String, homePort: String): String? =
     repository.addBoat(name, mmsi, vesselClass, homePort)
 
@@ -238,15 +326,11 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     repository.updateNote(mmsi, note)
   }
 
-  fun removeBoat(mmsi: String) {
-    if (_selectedMmsi.value == mmsi) _selectedMmsi.value = null
-    repository.removeBoat(mmsi)
-  }
-
   fun filteredVessels(list: List<VesselState>): List<VesselState> {
     val q = _searchQuery.value.trim().lowercase()
     val status = _statusFilter.value
     val port = _portFilter.value
+    val pinned = _pinnedMmsis.value
 
     return list
       .filter { v ->
@@ -268,18 +352,31 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
         matchesStatus && matchesPort && matchesQuery
       }
       .sortedWith(
-        compareBy<VesselState> {
-          when (it.category) {
-            VesselStatusCategory.MOORED -> 0
-            VesselStatusCategory.UNDERWAY -> 1
-            VesselStatusCategory.OFFLINE -> 2
+        compareBy<VesselState> { if (it.boat.mmsi in pinned) 0 else 1 }
+          .thenBy {
+            when (it.category) {
+              VesselStatusCategory.MOORED -> 0
+              VesselStatusCategory.UNDERWAY -> 1
+              VesselStatusCategory.OFFLINE -> 2
+            }
           }
-        }.thenBy { it.boat.name }
+          .thenBy { it.boat.name }
       )
   }
 
   override fun onCleared() {
     super.onCleared()
     repository.shutdown()
+  }
+
+  companion object {
+    private const val KEY_THEME = "app_theme_mode"
+    private const val KEY_HOME_PORT = "default_home_port"
+    private const val KEY_KEEP_AWAKE = "keep_screen_awake"
+    private const val KEY_SHOW_LABELS = "show_map_labels"
+    private const val KEY_DEFAULT_MAP_STYLE = "default_map_style"
+    private const val KEY_DISTANCE_UNIT = "distance_unit"
+    private const val KEY_NAV_APP = "nav_app"
+    private const val KEY_PINNED_MMSIS = "pinned_mmsis"
   }
 }

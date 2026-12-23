@@ -1,6 +1,7 @@
 package com.ghtowing.tracker
 
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -33,7 +34,16 @@ class MainActivity : ComponentActivity() {
     setContent {
       val vm: TrackerViewModel = viewModel()
       val themeMode by vm.themeMode.collectAsState()
+      val keepScreenAwake by vm.keepScreenAwake.collectAsState()
       var showSplash by rememberSaveable { mutableStateOf(true) }
+
+      LaunchedEffect(keepScreenAwake) {
+        if (keepScreenAwake) {
+          window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+          window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+      }
 
       LaunchedEffect(Unit) {
         if (showSplash) {

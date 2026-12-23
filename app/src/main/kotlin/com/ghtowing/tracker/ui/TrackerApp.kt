@@ -66,6 +66,8 @@ import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -90,6 +92,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -237,6 +240,13 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
   val portFilter by vm.portFilter.collectAsState()
   val updateState by vm.updateState.collectAsState()
   val themeMode by vm.themeMode.collectAsState()
+  val defaultHomePort by vm.defaultHomePort.collectAsState()
+  val keepScreenAwake by vm.keepScreenAwake.collectAsState()
+  val showMapLabels by vm.showMapLabels.collectAsState()
+  val defaultMapStyle by vm.defaultMapStyle.collectAsState()
+  val distanceUnit by vm.distanceUnit.collectAsState()
+  val navApp by vm.navApp.collectAsState()
+  val pinnedMmsis by vm.pinnedMmsis.collectAsState()
 
   var activeTab by remember { mutableIntStateOf(0) } // 0 = Map, 1 = Fleet, 2 = Settings
   var showAddBoatDialog by remember { mutableStateOf(false) }
@@ -509,6 +519,8 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
                 vessels = mapVessels,
                 selectedMmsi = selectedMmsi,
                 mapStyle = mapStyle,
+                showLabels = showMapLabels,
+                initialPort = remember { vm.initialHomePort() },
                 hasLocationPermission = hasLocationPermission,
                 cameraMove = cameraMove,
                 fitBoundsTrigger = fitBoundsTrigger,
@@ -661,6 +673,8 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
               underwayCount = underwayCount,
               offlineCount = offlineCount,
               userLocation = userLocation,
+              distanceUnit = distanceUnit,
+              pinnedMmsis = pinnedMmsis,
               searchQuery = searchQuery,
               statusFilter = statusFilter,
               portFilter = portFilter,
@@ -668,8 +682,9 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
               onStatusChange = vm::setStatusFilter,
               onPortChange = vm::setPortFilter,
               onSelectBoat = { mmsi -> vm.selectVessel(mmsi, panToVessel = false) },
+              onTogglePin = vm::togglePinBoat,
               onNavigateBoat = { vessel ->
-                vessel.live?.let { openDirections(context, it.lat, it.lon) }
+                vessel.live?.let { openDirections(context, it.lat, it.lon, navApp) }
               },
             )
           }
@@ -680,10 +695,20 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
               fleetCount = vessels.size,
               appVersionName = vm.appVersionName,
               themeMode = themeMode,
-              initialUpdateUrl = vm.getUpdateUrl(),
+              defaultHomePort = defaultHomePort,
+              keepScreenAwake = keepScreenAwake,
+              showMapLabels = showMapLabels,
+              defaultMapStyle = defaultMapStyle,
+              distanceUnit = distanceUnit,
+              navApp = navApp,
               updateState = updateState,
               onThemeChange = vm::setThemeMode,
-              onSaveUpdateUrl = vm::saveUpdateUrl,
+              onHomePortChange = vm::setDefaultHomePort,
+              onKeepAwakeChange = vm::setKeepScreenAwake,
+              onShowLabelsChange = vm::setShowMapLabels,
+              onDefaultMapStyleChange = vm::setDefaultMapStyle,
+              onDistanceUnitChange = vm::setDistanceUnit,
+              onNavAppChange = vm::setNavApp,
               onCheckUpdates = { vm.checkForUpdates(silentIfUpToDate = false) },
               onInstallUpdate = vm::installUpdate,
             )
@@ -698,6 +723,10 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
     VesselDetailSheet(
       vessel = selectedVessel,
       userLocation = userLocation,
+      distanceUnit = distanceUnit,
+      navApp = navApp,
+      isPinned = selectedVessel.boat.mmsi in pinnedMmsis,
+      onTogglePin = { vm.togglePinBoat(selectedVessel.boat.mmsi) },
       onDismiss = { vm.selectVessel(null) },
       onShowOnMap = {
         activeTab = 0
@@ -719,7 +748,17 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
   }
 }
 
-private fun openDirections(context: Context, lat: Double, lon: Double) {
+private fun openDirections(context: Context, lat: Double, lon: Double, navApp: NavApp) {
+  if (navApp == NavApp.WAZE) {
+    val wazeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("waze://?ll=$lat,$lon&navigate=yes")).apply {
+      setPackage("com.waze")
+    }
+    val wazeWeb = Intent(Intent.ACTION_VIEW, Uri.parse("https://waze.com/ul?ll=$lat,$lon&navigate=yes"))
+    runCatching { context.startActivity(wazeIntent) }
+      .onFailure { context.startActivity(wazeWeb) }
+    return
+  }
+
   val navUri = Uri.parse("google.navigation:q=$lat,$lon")
   val navIntent = Intent(Intent.ACTION_VIEW, navUri).apply {
     setPackage("com.google.android.apps.maps")
@@ -740,6 +779,8 @@ private fun FleetListScreen(
   underwayCount: Int,
   offlineCount: Int,
   userLocation: Pair<Double, Double>?,
+  distanceUnit: DistanceUnit,
+  pinnedMmsis: Set<String>,
   searchQuery: String,
   statusFilter: StatusFilter,
   portFilter: String,
@@ -747,6 +788,7 @@ private fun FleetListScreen(
   onStatusChange: (StatusFilter) -> Unit,
   onPortChange: (String) -> Unit,
   onSelectBoat: (String) -> Unit,
+  onTogglePin: (String) -> Unit,
   onNavigateBoat: (VesselState) -> Unit,
 ) {
   val colors = MaterialTheme.colorScheme
@@ -849,7 +891,10 @@ private fun FleetListScreen(
           VesselListCard(
             vessel = vessel,
             userLocation = userLocation,
+            distanceUnit = distanceUnit,
+            isPinned = vessel.boat.mmsi in pinnedMmsis,
             onClick = { onSelectBoat(vessel.boat.mmsi) },
+            onTogglePin = { onTogglePin(vessel.boat.mmsi) },
             onNavigate = { onNavigateBoat(vessel) },
             modifier = Modifier.animateItem(),
           )
@@ -863,7 +908,10 @@ private fun FleetListScreen(
 private fun VesselListCard(
   vessel: VesselState,
   userLocation: Pair<Double, Double>?,
+  distanceUnit: DistanceUnit,
+  isPinned: Boolean,
   onClick: () -> Unit,
+  onTogglePin: () -> Unit,
   onNavigate: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -890,15 +938,27 @@ private fun VesselListCard(
       .animateContentSize()
       .clickable(onClick = onClick),
     colors = CardDefaults.cardColors(containerColor = colors.surface),
-    border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.65f)),
+    border = BorderStroke(
+      1.dp,
+      if (isPinned) UnderwayAmberDark.copy(alpha = 0.65f) else colors.outline.copy(alpha = 0.65f),
+    ),
     shape = RoundedCornerShape(12.dp),
   ) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+        .padding(start = 6.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
+      IconButton(onClick = onTogglePin, modifier = Modifier.size(36.dp)) {
+        Icon(
+          imageVector = if (isPinned) Icons.Default.Star else Icons.Default.StarBorder,
+          contentDescription = if (isPinned) "Unpin tug" else "Pin tug",
+          tint = if (isPinned) UnderwayAmberDark else colors.onSurfaceVariant.copy(alpha = 0.6f),
+          modifier = Modifier.size(20.dp),
+        )
+      }
+      Spacer(Modifier.width(2.dp))
       Column(modifier = Modifier.weight(1f)) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -926,7 +986,7 @@ private fun VesselListCard(
         }
 
         Spacer(Modifier.height(4.dp))
-        val distText = formatDistanceMiles(userLocation, vessel.live?.lat, vessel.live?.lon)
+        val distText = formatDistance(userLocation, vessel.live?.lat, vessel.live?.lon, distanceUnit)
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
@@ -992,6 +1052,10 @@ private fun VesselListCard(
 private fun VesselDetailSheet(
   vessel: VesselState,
   userLocation: Pair<Double, Double>?,
+  distanceUnit: DistanceUnit,
+  navApp: NavApp,
+  isPinned: Boolean,
+  onTogglePin: () -> Unit,
   onDismiss: () -> Unit,
   onShowOnMap: () -> Unit,
   onSaveNote: (String) -> Unit,
@@ -1015,13 +1079,26 @@ private fun VesselDetailSheet(
         .verticalScroll(rememberScrollState()),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Column(modifier = Modifier.fillMaxWidth()) {
-        Text(vessel.boat.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colors.onSurface)
-        Text(
-          text = "${vessel.boat.vesselClass} • ${vessel.boat.owner} • MMSI ${vessel.boat.mmsi}",
-          fontSize = 12.sp,
-          color = colors.onSurfaceVariant,
-        )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(vessel.boat.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colors.onSurface)
+          Text(
+            text = "${vessel.boat.vesselClass} • ${vessel.boat.owner} • MMSI ${vessel.boat.mmsi}",
+            fontSize = 12.sp,
+            color = colors.onSurfaceVariant,
+          )
+        }
+        IconButton(onClick = onTogglePin) {
+          Icon(
+            imageVector = if (isPinned) Icons.Default.Star else Icons.Default.StarBorder,
+            contentDescription = if (isPinned) "Unpin tug" else "Pin tug",
+            tint = if (isPinned) UnderwayAmberDark else colors.onSurfaceVariant,
+          )
+        }
       }
 
       val (bannerColor, bannerText) = when {
@@ -1054,7 +1131,7 @@ private fun VesselDetailSheet(
       }
 
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        val distText = formatDistanceMiles(userLocation, vessel.live?.lat, vessel.live?.lon)
+        val distText = formatDistance(userLocation, vessel.live?.lat, vessel.live?.lon, distanceUnit)
         DetailField(
           label = "Port / Area",
           value = buildString {
@@ -1087,12 +1164,12 @@ private fun VesselDetailSheet(
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (vessel.live != null) {
           Button(
-            onClick = { openDirections(context, vessel.live.lat, vessel.live.lon) },
+            onClick = { openDirections(context, vessel.live.lat, vessel.live.lon, navApp) },
             modifier = Modifier.weight(1f),
           ) {
             Icon(Icons.Default.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Directions")
+            Text(if (navApp == NavApp.WAZE) "Waze" else "Directions")
           }
         }
 
@@ -1197,15 +1274,25 @@ private fun SettingsScreen(
   fleetCount: Int,
   appVersionName: String,
   themeMode: AppThemeMode,
-  initialUpdateUrl: String,
+  defaultHomePort: String,
+  keepScreenAwake: Boolean,
+  showMapLabels: Boolean,
+  defaultMapStyle: MapTileStyle,
+  distanceUnit: DistanceUnit,
+  navApp: NavApp,
   updateState: UpdateUiState,
   onThemeChange: (AppThemeMode) -> Unit,
-  onSaveUpdateUrl: (String) -> Unit,
+  onHomePortChange: (String) -> Unit,
+  onKeepAwakeChange: (Boolean) -> Unit,
+  onShowLabelsChange: (Boolean) -> Unit,
+  onDefaultMapStyleChange: (MapTileStyle) -> Unit,
+  onDistanceUnitChange: (DistanceUnit) -> Unit,
+  onNavAppChange: (NavApp) -> Unit,
   onCheckUpdates: () -> Unit,
   onInstallUpdate: (UpdateInfo) -> Unit,
 ) {
   val colors = MaterialTheme.colorScheme
-  var updateUrlInput by remember { mutableStateOf(initialUpdateUrl) }
+  var homePortExpanded by remember { mutableStateOf(false) }
 
   Column(
     modifier = Modifier
@@ -1223,7 +1310,7 @@ private fun SettingsScreen(
       Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Appearance", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colors.onSurface)
         Text(
-          text = "Choose Black (dark mode) for night shifts, Light for bright sunlight on the docks, or follow your phone's System theme.",
+          text = "Black (dark mode) for night shifts, Light for bright sunlight on the docks, or follow System.",
           fontSize = 12.5.sp,
           color = colors.onSurfaceVariant,
         )
@@ -1256,6 +1343,138 @@ private fun SettingsScreen(
       }
     }
 
+    // Map & Display Preferences Card
+    Card(
+      colors = CardDefaults.cardColors(containerColor = colors.surface),
+      border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.7f)),
+      shape = RoundedCornerShape(12.dp),
+    ) {
+      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Map & Display", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colors.onSurface)
+
+        // Default Home Port on launch
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text("Default Home Port", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+            Text("Map opens centered here", fontSize = 12.sp, color = colors.onSurfaceVariant)
+          }
+          Box {
+            OutlinedButton(onClick = { homePortExpanded = true }) {
+              Text(defaultHomePort, fontSize = 12.5.sp)
+            }
+            DropdownMenu(
+              expanded = homePortExpanded,
+              onDismissRequest = { homePortExpanded = false },
+            ) {
+              QuickPorts.homePortChoices.forEach { port ->
+                DropdownMenuItem(
+                  text = { Text(port.label) },
+                  onClick = {
+                    onHomePortChange(port.label)
+                    homePortExpanded = false
+                  },
+                )
+              }
+            }
+          }
+        }
+
+        // Default Map Style (Street vs Satellite)
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text("Default Map", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface, modifier = Modifier.weight(1f))
+          FilterChip(
+            selected = defaultMapStyle == MapTileStyle.STREET,
+            onClick = { onDefaultMapStyleChange(MapTileStyle.STREET) },
+            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AccentBlueStrong, selectedLabelColor = Color.White),
+            label = { Text("Street", fontSize = 12.sp) },
+          )
+          FilterChip(
+            selected = defaultMapStyle == MapTileStyle.SATELLITE,
+            onClick = { onDefaultMapStyleChange(MapTileStyle.SATELLITE) },
+            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AccentBlueStrong, selectedLabelColor = Color.White),
+            label = { Text("Satellite", fontSize = 12.sp) },
+          )
+        }
+
+        // Show Boat Labels Toggle
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text("Show Tug Names on Map", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+            Text("Turn off for cleaner view when zoomed out", fontSize = 12.sp, color = colors.onSurfaceVariant)
+          }
+          Switch(checked = showMapLabels, onCheckedChange = onShowLabelsChange)
+        }
+
+        // Keep Screen Awake Toggle
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text("Keep Screen Awake", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+            Text("Prevents phone locking while mounted in truck", fontSize = 12.sp, color = colors.onSurfaceVariant)
+          }
+          Switch(checked = keepScreenAwake, onCheckedChange = onKeepAwakeChange)
+        }
+      }
+    }
+
+    // Navigation & Units Card
+    Card(
+      colors = CardDefaults.cardColors(containerColor = colors.surface),
+      border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.7f)),
+      shape = RoundedCornerShape(12.dp),
+    ) {
+      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Navigation & Units", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colors.onSurface)
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text("Distance", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface, modifier = Modifier.weight(1f))
+          DistanceUnit.entries.forEach { u ->
+            FilterChip(
+              selected = distanceUnit == u,
+              onClick = { onDistanceUnitChange(u) },
+              colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AccentBlueStrong, selectedLabelColor = Color.White),
+              label = { Text(u.label, fontSize = 12.sp) },
+            )
+          }
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text("Directions App", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface, modifier = Modifier.weight(1f))
+          NavApp.entries.forEach { app ->
+            FilterChip(
+              selected = navApp == app,
+              onClick = { onNavAppChange(app) },
+              colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AccentBlueStrong, selectedLabelColor = Color.White),
+              label = { Text(app.label, fontSize = 12.sp) },
+            )
+          }
+        }
+      }
+    }
+
     // Live AIS Feed Status Card (read-only, locked)
     Card(
       colors = CardDefaults.cardColors(containerColor = colors.surface),
@@ -1275,28 +1494,18 @@ private fun SettingsScreen(
       }
     }
 
-    // Wireless Over-the-Air (OTA) App Updates Card
+    // Wireless Over-the-Air (OTA) App Updates Card (URL locked so coworkers can't break it)
     Card(
       colors = CardDefaults.cardColors(containerColor = colors.surface),
       border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.7f)),
       shape = RoundedCornerShape(12.dp),
     ) {
       Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Wireless App Updates (v$appVersionName)", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colors.onSurface)
+        Text("App Updates (v$appVersionName)", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colors.onSurface)
         Text(
-          text = "Update wirelessly over Wi-Fi/cellular with no cables.",
+          text = "Checks automatically whenever you reopen the app.",
           fontSize = 13.sp,
           color = colors.onSurfaceVariant,
-        )
-
-        OutlinedTextField(
-          value = updateUrlInput,
-          onValueChange = { updateUrlInput = it },
-          label = { Text("Update URL (GitHub Releases / JSON)") },
-          placeholder = { Text("https://api.github.com/repos/user/repo/releases/latest") },
-          singleLine = true,
-          shape = RoundedCornerShape(10.dp),
-          modifier = Modifier.fillMaxWidth(),
         )
 
         when (updateState) {
@@ -1338,10 +1547,7 @@ private fun SettingsScreen(
         }
 
         Button(
-          onClick = {
-            onSaveUpdateUrl(updateUrlInput)
-            onCheckUpdates()
-          },
+          onClick = onCheckUpdates,
           modifier = Modifier.fillMaxWidth(),
         ) {
           Text("Check for Updates")
@@ -1414,16 +1620,20 @@ private fun AddBoatDialog(
   )
 }
 
-private fun formatDistanceMiles(
+private fun formatDistance(
   userLoc: Pair<Double, Double>?,
   lat: Double?,
   lon: Double?,
+  unit: DistanceUnit,
 ): String? {
   if (userLoc == null || lat == null || lon == null) return null
   val results = FloatArray(1)
   Location.distanceBetween(userLoc.first, userLoc.second, lat, lon, results)
-  val miles = results[0] / 1609.344f
-  return if (miles < 10f) "%.1f mi".format(miles) else "${miles.toInt()} mi"
+  val value = when (unit) {
+    DistanceUnit.MILES -> results[0] / 1609.344f
+    DistanceUnit.NAUTICAL_MILES -> results[0] / 1852.0f
+  }
+  return if (value < 10f) "%.1f %s".format(value, unit.shortUnit) else "${value.toInt()} ${unit.shortUnit}"
 }
 
 private fun formatDuration(sinceMs: Long?): String {

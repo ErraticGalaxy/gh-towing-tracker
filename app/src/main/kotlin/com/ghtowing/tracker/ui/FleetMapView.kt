@@ -49,6 +49,7 @@ private data class MarkerVisualKey(
   val headingBucket: Int,
   val isSelected: Boolean,
   val isCached: Boolean,
+  val showLabel: Boolean,
 )
 
 @Composable
@@ -56,6 +57,8 @@ fun FleetMapView(
   vessels: List<VesselState>,
   selectedMmsi: String?,
   mapStyle: MapTileStyle,
+  showLabels: Boolean,
+  initialPort: QuickPort,
   hasLocationPermission: Boolean,
   cameraMove: CameraMove?,
   fitBoundsTrigger: Int,
@@ -73,7 +76,10 @@ fun FleetMapView(
   }
 
   val cameraPositionState = rememberCameraPositionState {
-    position = CameraPosition.fromLatLngZoom(LatLng(29.45, -95.05), 9.5f)
+    position = CameraPosition.fromLatLngZoom(
+      LatLng(initialPort.lat, initialPort.lon),
+      initialPort.zoom.toFloat(),
+    )
   }
 
   val iconCache = remember { mutableMapOf<MarkerVisualKey, BitmapDescriptor>() }
@@ -164,6 +170,7 @@ fun FleetMapView(
         headingBucket = headingBucket,
         isSelected = mmsi == selectedMmsi,
         isCached = live.isCached,
+        showLabel = showLabels,
       )
       val descriptor = iconCache.getOrPut(visualKey) {
         BitmapDescriptorFactory.fromBitmap(createTugMarkerBitmap(context, visualKey))
@@ -175,7 +182,7 @@ fun FleetMapView(
       Marker(
         state = markerState,
         icon = descriptor,
-        anchor = Offset(0.16f, 0.5f),
+        anchor = if (showLabels) Offset(0.16f, 0.5f) else Offset(0.5f, 0.5f),
         onClick = {
           onSelectVessel(mmsi)
           true
@@ -203,12 +210,16 @@ private fun createTugMarkerBitmap(
   val pillHeight = textPaint.textSize + padV * 2
   val gap = 5 * density
 
-  val totalW = (iconSize + gap + pillWidth + 4 * density).toInt()
+  val totalW = if (key.showLabel) {
+    (iconSize + gap + pillWidth + 4 * density).toInt()
+  } else {
+    iconSize + (4 * density).toInt()
+  }
   val totalH = maxOf(iconSize, pillHeight.toInt() + (4 * density).toInt())
 
   val bitmap = Bitmap.createBitmap(totalW, totalH, Bitmap.Config.ARGB_8888)
   val canvas = Canvas(bitmap)
-  val cx = iconSize / 2f
+  val cx = if (key.showLabel) iconSize / 2f else totalW / 2f
   val cy = totalH / 2f
 
   val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -250,23 +261,25 @@ private fun createTugMarkerBitmap(
     canvas.drawCircle(cx, cy, r * 0.34f, innerPaint)
   }
 
-  // Name pill
-  val pillLeft = iconSize + gap
-  val pillTop = cy - pillHeight / 2f
-  val pillRect = RectF(pillLeft, pillTop, pillLeft + pillWidth, pillTop + pillHeight)
-  val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = if (key.isSelected) Color.parseColor("#0284C7") else Color.argb(232, 10, 12, 16)
-  }
-  val pillBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    style = Paint.Style.STROKE
-    strokeWidth = (if (key.isSelected) 1.5f else 1f) * density
-    color = if (key.isSelected) Color.WHITE else Color.argb(140, 148, 163, 184)
-  }
-  canvas.drawRoundRect(pillRect, 6 * density, 6 * density, pillBg)
-  canvas.drawRoundRect(pillRect, 6 * density, 6 * density, pillBorder)
+  // Name pill (optional via Settings)
+  if (key.showLabel) {
+    val pillLeft = iconSize + gap
+    val pillTop = cy - pillHeight / 2f
+    val pillRect = RectF(pillLeft, pillTop, pillLeft + pillWidth, pillTop + pillHeight)
+    val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = if (key.isSelected) Color.parseColor("#0284C7") else Color.argb(232, 10, 12, 16)
+    }
+    val pillBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeWidth = (if (key.isSelected) 1.5f else 1f) * density
+      color = if (key.isSelected) Color.WHITE else Color.argb(140, 148, 163, 184)
+    }
+    canvas.drawRoundRect(pillRect, 6 * density, 6 * density, pillBg)
+    canvas.drawRoundRect(pillRect, 6 * density, 6 * density, pillBorder)
 
-  val textY = cy - (textPaint.descent() + textPaint.ascent()) / 2f
-  canvas.drawText(key.name, pillLeft + padH, textY, textPaint)
+    val textY = cy - (textPaint.descent() + textPaint.ascent()) / 2f
+    canvas.drawText(key.name, pillLeft + padH, textY, textPaint)
+  }
 
   return bitmap
 }
