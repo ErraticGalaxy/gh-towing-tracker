@@ -52,9 +52,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.DirectionsBoat
 import androidx.compose.material.icons.filled.FilterList
@@ -64,6 +64,7 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
@@ -97,6 +98,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -116,8 +118,10 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -159,6 +163,7 @@ private fun underwayColor(): Color = if (isDarkPalette()) UnderwayAmberDark else
 @Composable
 fun TrackerApp(vm: TrackerViewModel = viewModel()) {
   val context = LocalContext.current
+  val haptics = LocalHapticFeedback.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val colors = MaterialTheme.colorScheme
 
@@ -247,9 +252,12 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
   val distanceUnit by vm.distanceUnit.collectAsState()
   val navApp by vm.navApp.collectAsState()
   val pinnedMmsis by vm.pinnedMmsis.collectAsState()
+  val sortByNearest by vm.sortByNearest.collectAsState()
+  val isRefreshing by vm.isRefreshing.collectAsState()
 
   var activeTab by remember { mutableIntStateOf(0) } // 0 = Map, 1 = Fleet, 2 = Settings
   var showAddBoatDialog by remember { mutableStateOf(false) }
+  var mapSearchQuery by remember { mutableStateOf("") }
 
   val mooredCount = vessels.count { it.category == VesselStatusCategory.MOORED }
   val underwayCount = vessels.count { it.category == VesselStatusCategory.UNDERWAY }
@@ -432,8 +440,8 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
         else -> Unit
       }
 
-      // Live AIS Sync Progress Bar (prominent card so crew always sees sync status on Map & Fleet)
-      if (connection.mode == ConnectionMode.LIVE && vessels.isNotEmpty() && freshCount < vessels.size) {
+      // Compact Sync Banner: only shown while initially waking up / waiting for first live boats
+      if (connection.mode == ConnectionMode.LIVE && vessels.isNotEmpty() && freshCount == 0) {
         Surface(
           color = colors.surface,
           border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.45f)),
@@ -455,9 +463,9 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
             ) {
               Text(
                 text = if (cachedCount > 0) {
-                  "Live AIS: $freshCount/${vessels.size} live • $cachedCount last known"
+                  "Waking up G&H relay • Showing $cachedCount last known"
                 } else {
-                  "Syncing live AIS: $freshCount/${vessels.size} boats"
+                  "Connecting to 24/7 G&H relay..."
                 },
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -466,35 +474,16 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
               )
-              Spacer(Modifier.width(8.dp))
-              Text(
-                text = "Moored ~3m ping",
-                fontSize = 11.sp,
-                color = colors.primary,
-                fontWeight = FontWeight.Medium,
-              )
             }
             Spacer(Modifier.height(6.dp))
-            if (freshCount == 0) {
-              LinearProgressIndicator(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .height(5.dp)
-                  .clip(RoundedCornerShape(999.dp)),
-                color = colors.primary,
-                trackColor = colors.outline.copy(alpha = 0.45f),
-              )
-            } else {
-              LinearProgressIndicator(
-                progress = { (freshCount.toFloat() / vessels.size.toFloat()).coerceIn(0.06f, 1f) },
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .height(5.dp)
-                  .clip(RoundedCornerShape(999.dp)),
-                color = mooredColor(),
-                trackColor = colors.outline.copy(alpha = 0.45f),
-              )
-            }
+            LinearProgressIndicator(
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(RoundedCornerShape(999.dp)),
+              color = colors.primary,
+              trackColor = colors.outline.copy(alpha = 0.45f),
+            )
           }
         }
       }
@@ -533,48 +522,145 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
                   .clipToBounds(),
               )
 
-              // Quick-jump port bar across the top of the map
-              Row(
+              // Floating Google Maps-style Search Bar + Port Quick-Jump Chips
+              Column(
                 modifier = Modifier
                   .align(Alignment.TopStart)
                   .fillMaxWidth()
-                  .horizontalScroll(rememberScrollState())
-                  .padding(horizontal = 10.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  .padding(top = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                val green = mooredColor()
                 Surface(
-                  onClick = { vm.toggleMapMooredOnly() },
-                  shape = RoundedCornerShape(999.dp),
-                  color = if (mapMooredOnly) green else colors.surface.copy(alpha = 0.94f),
-                  border = BorderStroke(
-                    1.dp,
-                    if (mapMooredOnly) green else colors.outline,
-                  ),
+                  color = colors.surface.copy(alpha = 0.94f),
+                  shape = RoundedCornerShape(14.dp),
+                  border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.8f)),
+                  shadowElevation = 4.dp,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp),
                 ) {
-                  Text(
-                    text = if (mapMooredOnly) "Moored Only ($mooredCount)" else "All Tugs",
-                    color = if (mapMooredOnly) Color.White else colors.onSurface,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                  )
+                  Column {
+                    OutlinedTextField(
+                      value = mapSearchQuery,
+                      onValueChange = { mapSearchQuery = it },
+                      placeholder = { Text("Find a G&H tug on map...", fontSize = 13.5.sp) },
+                      leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(19.dp)) },
+                      trailingIcon = {
+                        if (mapSearchQuery.isNotBlank()) {
+                          IconButton(onClick = { mapSearchQuery = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(18.dp))
+                          }
+                        }
+                      },
+                      singleLine = true,
+                      shape = RoundedCornerShape(14.dp),
+                      modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    if (mapSearchQuery.isNotBlank()) {
+                      val q = mapSearchQuery.trim().lowercase()
+                      val matches = vessels.filter {
+                        it.boat.name.lowercase().contains(q) || it.boat.mmsi.contains(q)
+                      }.take(5)
+                      if (matches.isEmpty()) {
+                        Text(
+                          text = "No matching tugboats",
+                          fontSize = 12.5.sp,
+                          color = colors.onSurfaceVariant,
+                          modifier = Modifier.padding(12.dp),
+                        )
+                      } else {
+                        matches.forEach { match ->
+                          Row(
+                            modifier = Modifier
+                              .fillMaxWidth()
+                              .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                mapSearchQuery = ""
+                                vm.selectVessel(match.boat.mmsi, panToVessel = true)
+                              }
+                              .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                          ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                              Text(match.boat.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = colors.onSurface)
+                              Text(
+                                text = match.live?.portZone ?: "${match.boat.homePort} (waiting)",
+                                fontSize = 11.5.sp,
+                                color = colors.onSurfaceVariant,
+                              )
+                            }
+                            val tagColor = when (match.category) {
+                              VesselStatusCategory.MOORED -> mooredColor()
+                              VesselStatusCategory.UNDERWAY -> underwayColor()
+                              VesselStatusCategory.OFFLINE -> OfflineGray
+                            }
+                            Text(
+                              text = when (match.category) {
+                                VesselStatusCategory.MOORED -> "Moored"
+                                VesselStatusCategory.UNDERWAY -> "${match.live?.sog ?: 0.0} kn"
+                                VesselStatusCategory.OFFLINE -> "Waiting"
+                              },
+                              fontSize = 11.5.sp,
+                              fontWeight = FontWeight.Bold,
+                              color = tagColor,
+                            )
+                          }
+                        }
+                      }
+                    }
+                  }
                 }
 
-                QuickPorts.list.forEach { port ->
+                // Quick-jump port bar
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp),
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  val green = mooredColor()
                   Surface(
-                    onClick = { vm.jumpToPort(port) },
+                    onClick = {
+                      haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                      vm.toggleMapMooredOnly()
+                    },
                     shape = RoundedCornerShape(999.dp),
-                    color = colors.surface.copy(alpha = 0.92f),
-                    border = BorderStroke(1.dp, colors.outline),
+                    color = if (mapMooredOnly) green else colors.surface.copy(alpha = 0.94f),
+                    border = BorderStroke(
+                      1.dp,
+                      if (mapMooredOnly) green else colors.outline,
+                    ),
                   ) {
                     Text(
-                      text = port.label,
-                      color = colors.onSurface,
+                      text = if (mapMooredOnly) "Moored Only ($mooredCount)" else "All Tugs",
+                      color = if (mapMooredOnly) Color.White else colors.onSurface,
                       fontSize = 12.sp,
-                      fontWeight = FontWeight.Medium,
+                      fontWeight = FontWeight.Bold,
                       modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     )
+                  }
+
+                  QuickPorts.list.forEach { port ->
+                    Surface(
+                      onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        vm.jumpToPort(port)
+                      },
+                      shape = RoundedCornerShape(999.dp),
+                      color = colors.surface.copy(alpha = 0.92f),
+                      border = BorderStroke(1.dp, colors.outline),
+                    ) {
+                      Text(
+                        text = port.label,
+                        color = colors.onSurface,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                      )
+                    }
                   }
                 }
               }
@@ -589,7 +675,10 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
               ) {
                 val isRotated = mapBearing > 1f && mapBearing < 359f
                 SmallFloatingActionButton(
-                  onClick = { vm.triggerResetNorth() },
+                  onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    vm.triggerResetNorth()
+                  },
                   containerColor = if (isRotated) AccentBlueStrong else colors.surface.copy(alpha = 0.96f),
                   contentColor = if (isRotated) Color.White else colors.onSurface,
                 ) {
@@ -675,14 +764,24 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
               userLocation = userLocation,
               distanceUnit = distanceUnit,
               pinnedMmsis = pinnedMmsis,
+              sortByNearest = sortByNearest,
+              isRefreshing = isRefreshing,
               searchQuery = searchQuery,
               statusFilter = statusFilter,
               portFilter = portFilter,
               onSearchChange = vm::setSearchQuery,
               onStatusChange = vm::setStatusFilter,
               onPortChange = vm::setPortFilter,
+              onToggleNearest = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                vm.toggleSortByNearest()
+              },
+              onRefresh = vm::refreshFleet,
               onSelectBoat = { mmsi -> vm.selectVessel(mmsi, panToVessel = false) },
-              onTogglePin = vm::togglePinBoat,
+              onTogglePin = { mmsi ->
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                vm.togglePinBoat(mmsi)
+              },
               onNavigateBoat = { vessel ->
                 vessel.live?.let { openDirections(context, it.lat, it.lon, navApp) }
               },
@@ -771,6 +870,7 @@ private fun openDirections(context: Context, lat: Double, lon: Double, navApp: N
     .onFailure { context.startActivity(webFallback) }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FleetListScreen(
   vessels: List<VesselState>,
@@ -781,12 +881,16 @@ private fun FleetListScreen(
   userLocation: Pair<Double, Double>?,
   distanceUnit: DistanceUnit,
   pinnedMmsis: Set<String>,
+  sortByNearest: Boolean,
+  isRefreshing: Boolean,
   searchQuery: String,
   statusFilter: StatusFilter,
   portFilter: String,
   onSearchChange: (String) -> Unit,
   onStatusChange: (StatusFilter) -> Unit,
   onPortChange: (String) -> Unit,
+  onToggleNearest: () -> Unit,
+  onRefresh: () -> Unit,
   onSelectBoat: (String) -> Unit,
   onTogglePin: (String) -> Unit,
   onNavigateBoat: (VesselState) -> Unit,
@@ -872,32 +976,51 @@ private fun FleetListScreen(
             label = { Text("${f.label} ($count)", fontSize = 12.sp) },
           )
         }
+        if (userLocation != null) {
+          FilterChip(
+            selected = sortByNearest,
+            onClick = onToggleNearest,
+            leadingIcon = { Icon(Icons.Default.NearMe, contentDescription = null, modifier = Modifier.size(14.dp)) },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = mooredColor(),
+              selectedLabelColor = Color.White,
+              selectedLeadingIconColor = Color.White,
+            ),
+            label = { Text("Nearest", fontSize = 12.sp) },
+          )
+        }
       }
     }
 
     HorizontalDivider(color = colors.outline.copy(alpha = 0.5f))
 
-    if (vessels.isEmpty()) {
-      Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text("No G&H tugboats match your filters.", color = colors.onSurfaceVariant)
-      }
-    } else {
-      LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(12.dp, 10.dp, 12.dp, 88.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        items(vessels, key = { it.boat.mmsi }) { vessel ->
-          VesselListCard(
-            vessel = vessel,
-            userLocation = userLocation,
-            distanceUnit = distanceUnit,
-            isPinned = vessel.boat.mmsi in pinnedMmsis,
-            onClick = { onSelectBoat(vessel.boat.mmsi) },
-            onTogglePin = { onTogglePin(vessel.boat.mmsi) },
-            onNavigate = { onNavigateBoat(vessel) },
-            modifier = Modifier.animateItem(),
-          )
+    PullToRefreshBox(
+      isRefreshing = isRefreshing,
+      onRefresh = onRefresh,
+      modifier = Modifier.fillMaxSize(),
+    ) {
+      if (vessels.isEmpty()) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+          Text("No G&H tugboats match your filters.", color = colors.onSurfaceVariant)
+        }
+      } else {
+        LazyColumn(
+          modifier = Modifier.fillMaxSize(),
+          contentPadding = PaddingValues(12.dp, 10.dp, 12.dp, 88.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          items(vessels, key = { it.boat.mmsi }) { vessel ->
+            VesselListCard(
+              vessel = vessel,
+              userLocation = userLocation,
+              distanceUnit = distanceUnit,
+              isPinned = vessel.boat.mmsi in pinnedMmsis,
+              onClick = { onSelectBoat(vessel.boat.mmsi) },
+              onTogglePin = { onTogglePin(vessel.boat.mmsi) },
+              onNavigate = { onNavigateBoat(vessel) },
+              modifier = Modifier.animateItem(),
+            )
+          }
         }
       }
     }

@@ -38,8 +38,8 @@ android {
     applicationId = "com.ghtowing.tracker"
     minSdk = 26
     targetSdk = 36
-    versionCode = 13
-    versionName = "0.13-alpha"
+    versionCode = 14
+    versionName = "0.14-alpha"
     buildConfigField("String", "AISSTREAM_API_KEY", "\"$bakedAisKey\"")
     buildConfigField("String", "UPDATE_URL", "\"$bakedUpdateUrl\"")
     buildConfigField("String", "RELAY_URL", "\"$bakedRelayUrl\"")

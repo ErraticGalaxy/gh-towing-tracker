@@ -2,6 +2,7 @@ package com.ghtowing.tracker.ui
 
 import android.app.Application
 import android.content.Context
+import android.location.Location
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ghtowing.tracker.BuildConfig
@@ -149,6 +150,12 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
 
   private val _userLocation = MutableStateFlow<Pair<Double, Double>?>(null)
   val userLocation: StateFlow<Pair<Double, Double>?> = _userLocation.asStateFlow()
+
+  private val _sortByNearest = MutableStateFlow(false)
+  val sortByNearest: StateFlow<Boolean> = _sortByNearest.asStateFlow()
+
+  private val _isRefreshing = MutableStateFlow(false)
+  val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
   init {
     if (updater.getUpdateUrl().isNotBlank()) {
@@ -326,32 +333,59 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     repository.updateNote(mmsi, note)
   }
 
+  fun toggleSortByNearest() {
+    _sortByNearest.value = !_sortByNearest.value
+  }
+
+  fun refreshFleet() {
+    viewModelScope.launch {
+      _isRefreshing.value = true
+      repository.refreshNow()
+      delay(350)
+      _isRefreshing.value = false
+    }
+  }
+
   fun filteredVessels(list: List<VesselState>): List<VesselState> {
     val q = _searchQuery.value.trim().lowercase()
     val status = _statusFilter.value
     val port = _portFilter.value
     val pinned = _pinnedMmsis.value
+    val nearest = _sortByNearest.value
+    val uLoc = _userLocation.value
 
-    return list
-      .filter { v ->
-        val matchesStatus = when (status) {
-          StatusFilter.ALL -> true
-          StatusFilter.MOORED -> v.category == VesselStatusCategory.MOORED
-          StatusFilter.UNDERWAY -> v.category == VesselStatusCategory.UNDERWAY
-          StatusFilter.OFFLINE -> v.category == VesselStatusCategory.OFFLINE
-        }
-        val vesselPort = v.live?.portZone ?: v.boat.homePort
-        val matchesPort = port == "All Texas Ports" || vesselPort == port
-        val matchesQuery = q.isEmpty() ||
-          v.boat.name.lowercase().contains(q) ||
-          v.boat.mmsi.contains(q) ||
-          v.boat.vesselClass.lowercase().contains(q) ||
-          vesselPort.lowercase().contains(q) ||
-          v.boat.note.lowercase().contains(q)
-
-        matchesStatus && matchesPort && matchesQuery
+    val filtered = list.filter { v ->
+      val matchesStatus = when (status) {
+        StatusFilter.ALL -> true
+        StatusFilter.MOORED -> v.category == VesselStatusCategory.MOORED
+        StatusFilter.UNDERWAY -> v.category == VesselStatusCategory.UNDERWAY
+        StatusFilter.OFFLINE -> v.category == VesselStatusCategory.OFFLINE
       }
-      .sortedWith(
+      val vesselPort = v.live?.portZone ?: v.boat.homePort
+      val matchesPort = port == "All Texas Ports" || vesselPort == port
+      val matchesQuery = q.isEmpty() ||
+        v.boat.name.lowercase().contains(q) ||
+        v.boat.mmsi.contains(q) ||
+        v.boat.vesselClass.lowercase().contains(q) ||
+        vesselPort.lowercase().contains(q) ||
+        v.boat.note.lowercase().contains(q)
+
+      matchesStatus && matchesPort && matchesQuery
+    }
+
+    return if (nearest && uLoc != null) {
+      filtered.sortedWith(
+        compareBy<VesselState> { if (it.boat.mmsi in pinned) 0 else 1 }
+          .thenBy { v ->
+            val l = v.live ?: return@thenBy Float.MAX_VALUE
+            val res = FloatArray(1)
+            Location.distanceBetween(uLoc.first, uLoc.second, l.lat, l.lon, res)
+            res[0]
+          }
+          .thenBy { it.boat.name }
+      )
+    } else {
+      filtered.sortedWith(
         compareBy<VesselState> { if (it.boat.mmsi in pinned) 0 else 1 }
           .thenBy {
             when (it.category) {
@@ -362,6 +396,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
           }
           .thenBy { it.boat.name }
       )
+    }
   }
 
   override fun onCleared() {

@@ -279,6 +279,35 @@ class FleetRepository(context: Context) {
   // ============================================================================
   // 24/7 Cloud Relay Client (instant load on open, shared notes, unlimited crew)
   // ============================================================================
+  suspend fun refreshNow() {
+    if (relayUrl.isBlank()) return
+    val result = runCatching {
+      val req = Request.Builder().url("$relayUrl/api/state").build()
+      okHttp.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) error("Relay HTTP ${resp.code}")
+        val body = resp.body?.string().orEmpty()
+        json.decodeFromString<RelayStateDto>(body)
+      }
+    }
+    result.onSuccess { state ->
+      if (state.vessels.isNotEmpty()) {
+        fleetList = state.vessels.map { it.boat }.toMutableList()
+        for (v in state.vessels) {
+          val live = v.live
+          if (live != null) telemetry[v.boat.mmsi] = live.copy(isCached = false)
+        }
+        emitVessels()
+        scheduleSavePositions()
+      }
+      _connection.value = ConnectionState(
+        mode = ConnectionMode.LIVE,
+        health = if (state.connection.status == "connected") ConnectionHealth.CONNECTED else ConnectionHealth.CONNECTING,
+        message = state.connection.message.ifBlank { "24/7 Relay Live" },
+        hasApiKey = true,
+      )
+    }
+  }
+
   private fun stopRelayPolling() {
     relayJob?.cancel()
     relayJob = null
