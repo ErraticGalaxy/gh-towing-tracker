@@ -2,6 +2,8 @@
 .gradle
 /local.properties
 *.apk
+*.jks
+keystore/
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
@@ -15,3 +17,5 @@
 .cxx
 local.properties
 *.apk
+*.jks
+keystore/

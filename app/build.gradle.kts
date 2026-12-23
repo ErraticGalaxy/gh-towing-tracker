@@ -26,6 +26,10 @@ val bakedRelayUrl = (localProps.getProperty("RELAY_URL") ?: "")
   .trimEnd('/')
   .replace("\\", "\\\\")
   .replace("\"", "\\\"")
+val releaseStoreFile = (localProps.getProperty("RELEASE_STORE_FILE") ?: "").trim()
+val releaseStorePassword = (localProps.getProperty("RELEASE_STORE_PASSWORD") ?: "").trim()
+val releaseKeyAlias = (localProps.getProperty("RELEASE_KEY_ALIAS") ?: "").trim()
+val releaseKeyPassword = (localProps.getProperty("RELEASE_KEY_PASSWORD") ?: "").trim()
 
 android {
   namespace = "com.ghtowing.tracker"
@@ -34,18 +38,31 @@ android {
     applicationId = "com.ghtowing.tracker"
     minSdk = 26
     targetSdk = 36
-    versionCode = 11
-    versionName = "0.11-alpha"
+    versionCode = 12
+    versionName = "0.12-alpha"
     buildConfigField("String", "AISSTREAM_API_KEY", "\"$bakedAisKey\"")
     buildConfigField("String", "UPDATE_URL", "\"$bakedUpdateUrl\"")
     buildConfigField("String", "RELAY_URL", "\"$bakedRelayUrl\"")
     manifestPlaceholders["MAPS_API_KEY"] = bakedMapsKey
   }
 
+  signingConfigs {
+    if (releaseStoreFile.isNotEmpty() && rootProject.file(releaseStoreFile).exists()) {
+      create("release") {
+        storeFile = rootProject.file(releaseStoreFile)
+        storePassword = releaseStorePassword
+        keyAlias = releaseKeyAlias
+        keyPassword = releaseKeyPassword
+      }
+    }
+  }
+
   buildTypes {
     release {
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
     }
   }
   compileOptions {
