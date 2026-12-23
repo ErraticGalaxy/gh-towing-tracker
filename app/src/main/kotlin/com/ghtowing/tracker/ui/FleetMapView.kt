@@ -56,6 +56,7 @@ private data class MarkerVisualKey(
   val category: VesselStatusCategory,
   val headingBucket: Int, // bucketed to 10 degrees to avoid unnecessary bitmap churn
   val isSelected: Boolean,
+  val isCached: Boolean,
 )
 
 @Composable
@@ -146,6 +147,7 @@ fun FleetMapView(
           category = vessel.category,
           headingBucket = headingBucket,
           isSelected = mmsi == selectedMmsi,
+          isCached = live.isCached,
         )
 
         val existing = markerMap[mmsi]
@@ -229,10 +231,11 @@ private fun createTugMarkerDrawable(
 
   val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.FILL
-    color = when (key.category) {
-      VesselStatusCategory.MOORED -> Color.parseColor("#22C55E")
-      VesselStatusCategory.UNDERWAY -> Color.parseColor("#F59E0B")
-      VesselStatusCategory.OFFLINE -> Color.parseColor("#64748B")
+    color = when {
+      key.isCached -> Color.parseColor("#64748B") // slate-gray for last-known (awaiting fresh ping)
+      key.category == VesselStatusCategory.MOORED -> Color.parseColor("#22C55E")
+      key.category == VesselStatusCategory.UNDERWAY -> Color.parseColor("#F59E0B")
+      else -> Color.parseColor("#64748B")
     }
   }
   val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

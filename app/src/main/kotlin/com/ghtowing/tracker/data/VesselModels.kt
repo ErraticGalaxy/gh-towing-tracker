@@ -18,6 +18,7 @@ data class TugBoat(
   val note: String = "",
 )
 
+@Serializable
 data class LivePosition(
   val lat: Double,
   val lon: Double,
@@ -30,6 +31,7 @@ data class LivePosition(
   val portZone: String,
   val lastSeenMs: Long,
   val source: String, // "live" or "demo"
+  val isCached: Boolean = false, // true = loaded from last-known disk cache, waiting for fresh ping
 )
 
 enum class VesselStatusCategory {
@@ -48,6 +50,9 @@ data class VesselState(
       live.isStationary -> VesselStatusCategory.MOORED
       else -> VesselStatusCategory.UNDERWAY
     }
+
+  val isFreshThisSession: Boolean
+    get() = live != null && !live.isCached
 }
 
 enum class ConnectionMode {
@@ -65,7 +70,7 @@ enum class ConnectionHealth {
 data class ConnectionState(
   val mode: ConnectionMode = ConnectionMode.DEMO,
   val health: ConnectionHealth = ConnectionHealth.DEMO,
-  val message: String = "Demo Mode — add your free AISstream.io API key in Settings for live tracking.",
+  val message: String = "Connecting to live AIS...",
   val hasApiKey: Boolean = false,
 )
 
@@ -123,34 +128,56 @@ object PortZones {
 }
 
 object DefaultGhFleet {
+  const val CATALOG_VERSION = 2
+
+  // 38 verified G&H Towing / Bay-Houston / Suderman & Young tugboats (within 50 MMSI limit)
   val vessels: List<TugBoat> = listOf(
+    // Z-Tech 30-75
     TugBoat("Thor", "367300350", "9350551", "Z-Tech 30-75", "Suderman & Young", "Houston Ship Channel"),
     TugBoat("Wesley A", "367325130", "9097628", "Z-Tech 30-75", "Bay-Houston Towing", "Houston Ship Channel"),
     TugBoat("Evelena", "367378960", "9424376", "Z-Tech 30-75", "Suderman & Young", "Houston Ship Channel"),
     TugBoat("Lamar", "367388340", "9585065", "Z-Tech 30-75", "Bay-Houston Towing", "Freeport"),
     TugBoat("Lexie M", "367364760", "9420681", "Z-Tech 30-75", "Bay-Houston Towing", "Houston Ship Channel"),
     TugBoat("Hunter M", "367402050", "9457311", "Z-Tech 30-75", "Bay-Houston Towing", "Galveston"),
-    TugBoat("Chloe K", "367597180", "9660956", "Z-Tech 24-60", "Bay-Houston Towing", "Galveston"),
-    TugBoat("Zeus", "367597190", "9660968", "Z-Tech 24-60", "Suderman & Young", "Houston Ship Channel"),
-    TugBoat("Triton", "367719570", "9794159", "Z-Tech 24-60", "Suderman & Young", "Corpus Christi"),
-    TugBoat("Oceanus", "367719590", "9794173", "Z-Tech 24-60", "Suderman & Young", "Houston Ship Channel"),
-    TugBoat("Zyana K", "367719610", "9794185", "Z-Tech 24-60", "Bay-Houston Towing", "Texas City"),
-    TugBoat("David B", "367719630", "9794197", "Z-Tech 24-60", "Bay-Houston Towing", "Houston Ship Channel"),
-    TugBoat("Poseidon", "367719650", "9794200", "Z-Tech 24-60", "Suderman & Young", "Corpus Christi"),
-    TugBoat("Laura B", "367719660", "9794214", "Z-Tech 24-60", "Bay-Houston Towing", "Galveston"),
+
+    // Z-Tech 24-60 (verified VesselFinder / MagicPort MMSIs)
+    TugBoat("Chloe K", "367581490", "9660956", "Z-Tech 24-60", "Bay-Houston Towing", "Galveston"),
+    TugBoat("Zeus", "367596750", "9660968", "Z-Tech 24-60", "Suderman & Young", "Houston Ship Channel"),
+    TugBoat("Triton", "367694730", "9792395", "Z-Tech 24-60", "Suderman & Young", "Galveston"),
     TugBoat("H Douglas M", "367708150", "9794161", "Z-Tech 24-60", "Bay-Houston Towing", "Galveston"),
-    TugBoat("Neptune", "367715930", "9794173", "Z-Tech 24-60", "Suderman & Young", "Houston Ship Channel"),
+    TugBoat("Neptune", "367715930", "9794173", "Z-Tech 24-60", "Suderman & Young", "Galveston"),
+    TugBoat("Zyana K", "367719610", "9794185", "Z-Tech 24-60", "Bay-Houston Towing", "Texas City"),
+    TugBoat("David B", "367730910", "9794197", "Z-Tech 24-60", "Bay-Houston Towing", "Houston Ship Channel"),
+    TugBoat("Oceanus", "367735750", "9794202", "Z-Tech 24-60", "Suderman & Young", "Houston Ship Channel"),
+    TugBoat("Laura B", "367748030", "9794214", "Z-Tech 24-60", "Bay-Houston Towing", "Galveston"),
+    TugBoat("Poseidon", "367754480", "9794226", "Z-Tech 24-60", "Suderman & Young", "Corpus Christi"),
+
+    // Z-Tech 30-80 / 30-85
     TugBoat("Mark E. Kuebler", "368058110", "9866110", "Z-Tech 30-80", "Bay-Houston Towing", "Houston Ship Channel"),
+    TugBoat("Ted C. Litton", "368067890", "9869289", "Z-Tech 30-80", "Suderman & Young", "Houston Ship Channel"),
     TugBoat("Apollo", "368093130", "9885582", "Z-Tech 30-80", "Suderman & Young", "Freeport"),
-    TugBoat("Mazu", "368110070", "9892470", "Z-Tech 30-80", "Suderman & Young", "Houston Ship Channel"),
+    TugBoat("Cooper K", "368106830", "9890252", "Z-Tech 30-80", "Bay-Houston Towing", "Galveston"),
+    TugBoat("Mazu", "368110070", "9892470", "Z-Tech 30-80", "Suderman & Young", "Galveston"),
+    TugBoat("Cecil M", "368124590", "9901855", "Z-Tech 30-80", "Bay-Houston Towing", "Houston Ship Channel"),
+    TugBoat("Gemini", "368130570", "9905071", "Z-Tech 30-80", "Suderman & Young", "Houston Ship Channel"),
     TugBoat("Mercury", "368130590", "9905083", "Z-Tech 30-80", "Suderman & Young", "Corpus Christi"),
-    TugBoat("George M", "368130610", "9905095", "Z-Tech 30-80", "Bay-Houston Towing", "Houston Ship Channel"),
-    TugBoat("Hayden Grace", "368266590", "9975002", "Z-Tech 30-80", "Bay-Houston Towing", "Houston Ship Channel"),
-    TugBoat("Leighton K", "368283350", "9985590", "Z-Tech 30-80", "Bay-Houston Towing", "Texas City"),
-    TugBoat("Artemis", "368357030", "1054618", "RApport 3000", "Suderman & Young", "Houston Ship Channel"),
+    TugBoat("George M", "368130610", "9905095", "Z-Tech 30-80", "Bay-Houston Towing", "Galveston"),
+    TugBoat("Artemis", "368357030", "1054618", "Z-Tech 30-85", "Suderman & Young", "Houston Ship Channel"),
+
+    // RApport 2600 / 3000 Escort Tugs
+    TugBoat("Hayden Grace", "368266590", "9975002", "RApport 2600", "Bay-Houston Towing", "Houston Ship Channel"),
+    TugBoat("Leighton K", "368283350", "9985590", "RApport 2600", "Bay-Houston Towing", "Texas City"),
+    TugBoat("May Louise", "368338770", "1035155", "RApport 2600", "Bay-Houston Towing", "Galveston"),
     TugBoat("Saturn", "368467590", "1171612", "RApport 3000", "Suderman & Young", "Corpus Christi"),
     TugBoat("Barbara G", "368483180", "1184059", "RApport 3000", "Bay-Houston Towing", "Freeport"),
-    TugBoat("Houston", "367302380", "", "Harbor Tug", "G&H Towing", "Houston Ship Channel"),
+
+    // Conventional / Harbor Tugs
+    TugBoat("Harris II", "366921740", "9132143", "Harbor Tug", "Bay-Houston Towing", "Galveston"),
     TugBoat("Jupiter", "366921780", "8835138", "Harbor Tug", "Suderman & Young", "Brownsville"),
+    TugBoat("Matthew K", "366921830", "8962474", "Harbor Tug", "Bay-Houston Towing", "Galveston"),
+    TugBoat("Philip K", "366921840", "7502344", "Harbor Tug", "Bay-Houston Towing", "Galveston"),
+    TugBoat("William M", "367019240", "8835140", "Harbor Tug", "Bay-Houston Towing", "Galveston"),
+    TugBoat("Houston", "367302380", "", "Harbor Tug", "G&H Towing", "Houston Ship Channel"),
+    TugBoat("Andrew K", "367490790", "8835126", "Harbor Tug", "Bay-Houston Towing", "Galveston"),
   )
 }

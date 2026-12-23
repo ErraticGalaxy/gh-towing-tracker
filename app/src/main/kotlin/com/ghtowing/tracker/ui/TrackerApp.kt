@@ -157,6 +157,8 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
   val mooredCount = vessels.count { it.category == VesselStatusCategory.MOORED }
   val underwayCount = vessels.count { it.category == VesselStatusCategory.UNDERWAY }
   val offlineCount = vessels.count { it.category == VesselStatusCategory.OFFLINE }
+  val freshCount = vessels.count { it.isFreshThisSession }
+  val cachedCount = vessels.count { it.live?.isCached == true }
   val selectedVessel = selectedMmsi?.let { mmsi -> vessels.find { it.boat.mmsi == mmsi } }
 
   val mapVessels = remember(vessels, mapMooredOnly) {
@@ -329,6 +331,58 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
           }
         }
         else -> Unit
+      }
+
+      // Live AIS Sync Progress Bar (reassures crew while moored tugs check in every ~3 min)
+      if (connection.mode == ConnectionMode.LIVE && vessels.isNotEmpty() && freshCount < vessels.size) {
+        Surface(
+          color = colors.surfaceVariant,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 12.dp, vertical = 6.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = if (cachedCount > 0) {
+                  "Live AIS: $freshCount/${vessels.size} refreshed • $cachedCount showing last known (updating soon)"
+                } else {
+                  "Syncing live AIS ($freshCount/${vessels.size}) • Moored tugs ping every ~3 min"
+                },
+                fontSize = 11.5.sp,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+              )
+            }
+            Spacer(Modifier.height(4.dp))
+            if (freshCount == 0) {
+              LinearProgressIndicator(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(3.dp),
+                color = colors.primary,
+                trackColor = colors.outline.copy(alpha = 0.4f),
+              )
+            } else {
+              LinearProgressIndicator(
+                progress = { (freshCount.toFloat() / vessels.size.toFloat()).coerceIn(0.05f, 1f) },
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(3.dp),
+                color = mooredColor(),
+                trackColor = colors.outline.copy(alpha = 0.4f),
+              )
+            }
+          }
+        }
       }
 
       AnimatedContent(
@@ -651,15 +705,20 @@ private fun VesselListCard(
   modifier: Modifier = Modifier,
 ) {
   val colors = MaterialTheme.colorScheme
-  val (pillColor, pillText) = when (vessel.category) {
-    VesselStatusCategory.MOORED -> {
+  val isCached = vessel.live?.isCached == true
+  val (pillColor, pillText) = when {
+    isCached -> {
+      val ago = formatAgo(vessel.live!!.lastSeenMs)
+      OfflineGray to "Last Known • $ago"
+    }
+    vessel.category == VesselStatusCategory.MOORED -> {
       val dur = formatDuration(vessel.live?.stationarySinceMs)
       mooredColor() to if (dur.isNotEmpty()) "Moored $dur" else "Moored"
     }
-    VesselStatusCategory.UNDERWAY -> {
+    vessel.category == VesselStatusCategory.UNDERWAY -> {
       underwayColor() to "${vessel.live?.sog ?: 0.0} kn"
     }
-    VesselStatusCategory.OFFLINE -> OfflineGray to "No Signal"
+    else -> OfflineGray to "Waiting for Ping"
   }
 
   Card(
@@ -807,8 +866,12 @@ private fun VesselDetailSheet(
         }
       }
 
-      val (bannerColor, bannerText) = when (vessel.category) {
-        VesselStatusCategory.MOORED -> {
+      val (bannerColor, bannerText) = when {
+        vessel.live?.isCached == true -> {
+          val ago = formatAgo(vessel.live.lastSeenMs)
+          underwayColor() to "LAST KNOWN LOCATION (seen $ago) — Waiting for fresh AIS ping. Moored tugs update every ~3 min; verify before heading out."
+        }
+        vessel.category == VesselStatusCategory.MOORED -> {
           val dur = formatDuration(vessel.live?.stationarySinceMs)
           mooredColor() to if (dur.isNotEmpty()) {
             "MOORED / STATIONARY ($dur) — Good window to board"
@@ -816,10 +879,10 @@ private fun VesselDetailSheet(
             "MOORED / STATIONARY — Good window to board"
           }
         }
-        VesselStatusCategory.UNDERWAY ->
+        vessel.category == VesselStatusCategory.UNDERWAY ->
           underwayColor() to "UNDERWAY — Moving at ${vessel.live?.sog ?: 0.0} knots"
-        VesselStatusCategory.OFFLINE ->
-          OfflineGray to "NO AIS SIGNAL YET — Waiting for transponder ping"
+        else ->
+          OfflineGray to "WAITING FOR AIS PING — Moored tugs broadcast every ~3 minutes"
       }
 
       Box(

@@ -42,6 +42,7 @@ class FleetRepository(context: Context) {
   private val appContext = context.applicationContext
   private val prefs = appContext.getSharedPreferences("gh_tracker_prefs", Context.MODE_PRIVATE)
   private val fleetFile = File(appContext.filesDir, "gh_fleet.json")
+  private val positionsFile = File(appContext.filesDir, "gh_last_positions.json")
   private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -50,7 +51,7 @@ class FleetRepository(context: Context) {
     .readTimeout(0, TimeUnit.MILLISECONDS)
     .build()
 
-  private var fleetList: MutableList<TugBoat> = loadFleet().toMutableList()
+  private var fleetList: MutableList<TugBoat> = loadAndMigrateFleet().toMutableList()
   private val telemetry = ConcurrentHashMap<String, LivePosition>()
 
   private val _vessels = MutableStateFlow<List<VesselState>>(emptyList())
@@ -67,8 +68,10 @@ class FleetRepository(context: Context) {
   private var webSocket: WebSocket? = null
   private var reconnectJob: Job? = null
   private var demoJob: Job? = null
+  private var savePositionsJob: Job? = null
 
   init {
+    loadCachedPositions()
     emitVessels()
     if (mode == ConnectionMode.LIVE) {
       startLiveAis()
@@ -91,8 +94,6 @@ class FleetRepository(context: Context) {
     prefs.edit().putString(KEY_MODE, if (mode == ConnectionMode.LIVE) "live" else "demo").apply()
 
     if (mode == ConnectionMode.LIVE) {
-      telemetry.clear()
-      emitVessels()
       startLiveAis()
     } else {
       startDemoMode()
@@ -139,6 +140,7 @@ class FleetRepository(context: Context) {
     fleetList.removeAll { it.mmsi == mmsi }
     telemetry.remove(mmsi)
     saveFleet()
+    scheduleSavePositions()
     if (mode == ConnectionMode.LIVE) {
       startLiveAis()
     }
@@ -151,13 +153,44 @@ class FleetRepository(context: Context) {
     }
   }
 
-  private fun loadFleet(): List<TugBoat> {
-    if (fleetFile.exists()) {
-      runCatching {
-        return json.decodeFromString<List<TugBoat>>(fleetFile.readText())
+  /**
+   * Loads saved fleet and automatically migrates when DefaultGhFleet.CATALOG_VERSION increments:
+   * - Updates corrected MMSIs for existing boat names
+   * - Adds newly discovered G&H tugs
+   * - Preserves user maintenance notes and any custom boats added manually
+   */
+  private fun loadAndMigrateFleet(): List<TugBoat> {
+    val savedVersion = prefs.getInt(KEY_CATALOG_VERSION, 0)
+    val existing: List<TugBoat> = if (fleetFile.exists()) {
+      runCatching { json.decodeFromString<List<TugBoat>>(fleetFile.readText()) }.getOrNull()
+        ?: DefaultGhFleet.vessels
+    } else {
+      prefs.edit().putInt(KEY_CATALOG_VERSION, DefaultGhFleet.CATALOG_VERSION).apply()
+      return DefaultGhFleet.vessels
+    }
+
+    if (savedVersion >= DefaultGhFleet.CATALOG_VERSION) {
+      return existing
+    }
+
+    val notesByName = existing.associate { it.name.lowercase() to it.note }
+    val defaultNames = DefaultGhFleet.vessels.map { it.name.lowercase() }.toSet()
+    val merged = DefaultGhFleet.vessels.map { def ->
+      def.copy(note = notesByName[def.name.lowercase()] ?: def.note)
+    }.toMutableList()
+
+    // Keep any custom boats the user manually added
+    val mergedMmsis = merged.map { it.mmsi }.toMutableSet()
+    for (boat in existing) {
+      if (boat.name.lowercase() !in defaultNames && boat.mmsi !in mergedMmsis) {
+        merged.add(boat)
+        mergedMmsis.add(boat.mmsi)
       }
     }
-    return DefaultGhFleet.vessels
+
+    prefs.edit().putInt(KEY_CATALOG_VERSION, DefaultGhFleet.CATALOG_VERSION).apply()
+    runCatching { fleetFile.writeText(json.encodeToString(merged)) }
+    return merged
   }
 
   private fun saveFleet() {
@@ -166,8 +199,33 @@ class FleetRepository(context: Context) {
     }
   }
 
+  private fun loadCachedPositions() {
+    if (!positionsFile.exists()) return
+    runCatching {
+      val saved = json.decodeFromString<Map<String, LivePosition>>(positionsFile.readText())
+      for ((mmsi, pos) in saved) {
+        if (pos.source == "live") {
+          telemetry[mmsi] = pos.copy(isCached = true)
+        }
+      }
+    }
+  }
+
+  private fun scheduleSavePositions() {
+    savePositionsJob?.cancel()
+    savePositionsJob = scope.launch {
+      delay(2500)
+      runCatching {
+        val snapshot = telemetry.entries
+          .filter { it.value.source == "live" }
+          .associate { it.key to it.value }
+        positionsFile.writeText(json.encodeToString(snapshot))
+      }
+    }
+  }
+
   // ============================================================================
-  // Live AISstream.io WebSocket (direct from Android device — no server needed!)
+  // Live Open Waters AIS WebSocket (direct from Android device — no server needed!)
   // ============================================================================
   private fun stopLiveAis() {
     reconnectJob?.cancel()
@@ -180,7 +238,7 @@ class FleetRepository(context: Context) {
     stopDemoMode()
     stopLiveAis()
 
-    val mmsis = fleetList.map { it.mmsi }.filter { it.length == 9 }
+    val mmsis = fleetList.map { it.mmsi }.filter { it.length == 9 }.take(50)
     if (mmsis.isEmpty()) {
       _connection.value = ConnectionState(
         mode = ConnectionMode.LIVE,
@@ -229,6 +287,7 @@ class FleetRepository(context: Context) {
                 listOf(
                   JsonPrimitive("PositionReport"),
                   JsonPrimitive("StandardClassBPositionReport"),
+                  JsonPrimitive("ExtendedClassBPositionReport"),
                 )
               ),
             )
@@ -237,7 +296,7 @@ class FleetRepository(context: Context) {
           _connection.value = ConnectionState(
             mode = ConnectionMode.LIVE,
             health = ConnectionHealth.CONNECTED,
-            message = "Live AIS connected — tracking ${mmsis.size} G&H tugs",
+            message = "Live AIS connected — listening for ${mmsis.size} G&H tugs",
             hasApiKey = true,
           )
         }
@@ -293,7 +352,7 @@ class FleetRepository(context: Context) {
         _connection.value = ConnectionState(
           mode = ConnectionMode.LIVE,
           health = ConnectionHealth.ERROR,
-          message = "AISstream error: $errorMsg",
+          message = "AIS error: $errorMsg",
           hasApiKey = true,
         )
         return
@@ -306,6 +365,7 @@ class FleetRepository(context: Context) {
       val messageObj = root["Message"]?.jsonObject ?: return
       val report: JsonObject = messageObj["PositionReport"]?.jsonObject
         ?: messageObj["StandardClassBPositionReport"]?.jsonObject
+        ?: messageObj["ExtendedClassBPositionReport"]?.jsonObject
         ?: return
 
       val lat = report["Latitude"]?.jsonPrimitive?.doubleOrNull
@@ -342,13 +402,15 @@ class FleetRepository(context: Context) {
         portZone = PortZones.detect(lat, lon),
         lastSeenMs = now,
         source = "live",
+        isCached = false,
       )
       emitVessels()
+      scheduleSavePositions()
     }
   }
 
   // ============================================================================
-  // Demo Mode Simulation
+  // Demo Mode Simulation (fallback only if no API key)
   // ============================================================================
   private fun stopDemoMode() {
     demoJob?.cancel()
@@ -361,12 +423,12 @@ class FleetRepository(context: Context) {
     seedDemoPositions()
     emitVessels()
 
-      _connection.value = ConnectionState(
-        mode = ConnectionMode.DEMO,
-        health = ConnectionHealth.DEMO,
-        message = "Demo Mode — tap AIS to enter your free Open Waters key for live tracking.",
-        hasApiKey = apiKey.isNotBlank(),
-      )
+    _connection.value = ConnectionState(
+      mode = ConnectionMode.DEMO,
+      health = ConnectionHealth.DEMO,
+      message = "Demo Mode active.",
+      hasApiKey = apiKey.isNotBlank(),
+    )
 
     demoJob = scope.launch {
       while (isActive && mode == ConnectionMode.DEMO) {
@@ -400,39 +462,15 @@ class FleetRepository(context: Context) {
     telemetry.clear()
     val now = System.currentTimeMillis()
     val anchors = mapOf(
-      "Houston Ship Channel" to listOf(
-        29.7485 to -95.2652,
-        29.7362 to -95.2115,
-        29.7308 to -95.1502,
-        29.7384 to -95.0725,
-        29.6835 to -94.9855,
-        29.6224 to -94.9621,
-      ),
-      "Galveston" to listOf(
-        29.3138 to -94.8012,
-        29.3195 to -94.7824,
-        29.3352 to -94.7568,
-      ),
-      "Texas City" to listOf(
-        29.3735 to -94.8932,
-        29.3688 to -94.8645,
-      ),
-      "Freeport" to listOf(
-        28.9438 to -95.3082,
-        28.9325 to -95.2912,
-      ),
-      "Corpus Christi" to listOf(
-        27.8165 to -97.4025,
-        27.8245 to -97.2355,
-        27.8392 to -97.0585,
-      ),
-      "Brownsville" to listOf(
-        25.9518 to -97.4015,
-      ),
+      "Houston Ship Channel" to listOf(29.7485 to -95.2652, 29.7308 to -95.1502, 29.6835 to -94.9855),
+      "Galveston" to listOf(29.3138 to -94.8012, 29.3195 to -94.7824),
+      "Texas City" to listOf(29.3735 to -94.8932),
+      "Freeport" to listOf(28.9438 to -95.3082),
+      "Corpus Christi" to listOf(27.8165 to -97.4025),
+      "Brownsville" to listOf(25.9518 to -97.4015),
     )
 
     fleetList.forEachIndexed { idx, boat ->
-      if (idx == fleetList.lastIndex) return@forEachIndexed // leave 1 offline for realism
       val spots = anchors[boat.homePort] ?: anchors.getValue("Houston Ship Channel")
       val (baseLat, baseLon) = spots[idx % spots.size]
       val lat = baseLat + ((idx % 5) - 2) * 0.0022
@@ -454,6 +492,7 @@ class FleetRepository(context: Context) {
         portZone = PortZones.detect(lat, lon),
         lastSeenMs = now - (idx % 4) * 15_000L,
         source = "demo",
+        isCached = false,
       )
     }
   }
@@ -466,5 +505,6 @@ class FleetRepository(context: Context) {
   companion object {
     private const val KEY_API_KEY = "aisstream_api_key"
     private const val KEY_MODE = "connection_mode"
+    private const val KEY_CATALOG_VERSION = "fleet_catalog_version"
   }
 }
