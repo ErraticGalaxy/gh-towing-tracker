@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -96,13 +97,16 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ghtowing.tracker.R
 import com.ghtowing.tracker.data.ConnectionHealth
 import com.ghtowing.tracker.data.ConnectionMode
 import com.ghtowing.tracker.data.MapTileStyle
@@ -177,14 +181,20 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
         ),
         title = {
           Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-              modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(AccentBlueStrong),
-              contentAlignment = Alignment.Center,
+            Surface(
+              color = Color.White,
+              shape = RoundedCornerShape(8.dp),
+              border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.5f)),
+              modifier = Modifier.size(width = 44.dp, height = 34.dp),
             ) {
-              Text("G&H", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+              Image(
+                painter = painterResource(id = R.drawable.gh_official_logo),
+                contentDescription = "G&H Towing Logo",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                  .fillMaxSize()
+                  .padding(horizontal = 4.dp, vertical = 2.dp),
+              )
             }
             Spacer(Modifier.width(10.dp))
             Column {
