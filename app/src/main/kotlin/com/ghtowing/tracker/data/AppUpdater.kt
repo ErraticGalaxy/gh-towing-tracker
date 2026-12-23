@@ -171,15 +171,18 @@ class AppUpdater(context: Context) {
   }
 
   private fun isNewerVersionName(remote: String, current: String): Boolean {
-    val rParts = remote.split(".").map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
-    val cParts = current.split(".").map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
+    val rBase = remote.substringBefore("-")
+    val cBase = current.substringBefore("-")
+    val rParts = rBase.split(".").map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
+    val cParts = cBase.split(".").map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
     val len = maxOf(rParts.size, cParts.size)
     for (i in 0 until len) {
       val r = rParts.getOrElse(i) { 0 }
       val c = cParts.getOrElse(i) { 0 }
       if (r != c) return r > c
     }
-    return false
+    // Same numeric version: final release (no "-alpha") is newer than pre-release
+    return !remote.contains("-") && current.contains("-")
   }
 
   companion object {

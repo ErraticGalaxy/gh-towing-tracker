@@ -705,10 +705,10 @@ private fun VesselListCard(
   modifier: Modifier = Modifier,
 ) {
   val colors = MaterialTheme.colorScheme
-  val isCached = vessel.live?.isCached == true
+  val livePos = vessel.live
   val (pillColor, pillText) = when {
-    isCached -> {
-      val ago = formatAgo(vessel.live!!.lastSeenMs)
+    livePos?.isCached == true -> {
+      val ago = formatAgo(livePos.lastSeenMs)
       OfflineGray to "Last Known • $ago"
     }
     vessel.category == VesselStatusCategory.MOORED -> {
