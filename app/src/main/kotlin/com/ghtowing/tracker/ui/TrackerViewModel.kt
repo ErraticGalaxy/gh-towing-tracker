@@ -164,6 +164,9 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
   private val _mapBearing = MutableStateFlow(0f)
   val mapBearing: StateFlow<Float> = _mapBearing.asStateFlow()
 
+  private val _userLocation = MutableStateFlow<Pair<Double, Double>?>(null)
+  val userLocation: StateFlow<Pair<Double, Double>?> = _userLocation.asStateFlow()
+
   fun setSearchQuery(q: String) {
     _searchQuery.value = q
   }
@@ -208,6 +211,15 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
 
   fun setMapBearing(bearing: Float) {
     _mapBearing.value = bearing
+  }
+
+  fun setUserLocation(lat: Double, lon: Double) {
+    _userLocation.value = lat to lon
+  }
+
+  fun centerOnUser() {
+    val loc = _userLocation.value ?: return
+    _cameraMove.value = CameraMove(loc.first, loc.second, 13.5)
   }
 
   fun setMapStyle(style: MapTileStyle) {

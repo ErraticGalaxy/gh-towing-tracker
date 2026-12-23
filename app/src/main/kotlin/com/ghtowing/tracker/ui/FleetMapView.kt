@@ -56,6 +56,7 @@ fun FleetMapView(
   vessels: List<VesselState>,
   selectedMmsi: String?,
   mapStyle: MapTileStyle,
+  hasLocationPermission: Boolean,
   cameraMove: CameraMove?,
   fitBoundsTrigger: Int,
   resetNorthTrigger: Int,
@@ -123,13 +124,14 @@ fun FleetMapView(
     }
   }
 
-  val mapProperties = remember(mapStyle, isDarkTheme) {
+  val mapProperties = remember(mapStyle, isDarkTheme, hasLocationPermission) {
     MapProperties(
       mapType = when (mapStyle) {
         MapTileStyle.STREET -> MapType.NORMAL
         MapTileStyle.SATELLITE -> MapType.HYBRID
       },
       mapStyleOptions = if (mapStyle == MapTileStyle.STREET && isDarkTheme) darkStyleOptions else null,
+      isMyLocationEnabled = hasLocationPermission,
     )
   }
 

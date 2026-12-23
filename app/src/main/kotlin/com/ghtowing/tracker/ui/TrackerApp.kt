@@ -1,10 +1,19 @@
 package com.ghtowing.tracker.ui
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.RepeatMode
@@ -49,6 +58,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.DirectionsBoat
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Map
@@ -87,6 +97,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -140,12 +151,66 @@ private fun mooredColor(): Color = if (isDarkPalette()) MooredGreenDark else Moo
 @Composable
 private fun underwayColor(): Color = if (isDarkPalette()) UnderwayAmberDark else UnderwayAmberLight
 
+@SuppressLint("MissingPermission")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrackerApp(vm: TrackerViewModel = viewModel()) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val colors = MaterialTheme.colorScheme
+
+  var hasLocationPermission by remember {
+    mutableStateOf(
+      ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    )
+  }
+
+  val locationPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestMultiplePermissions(),
+  ) { grants ->
+    hasLocationPermission =
+      grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+      grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+  }
+
+  // Ask for Android Location Services cleanly on first launch
+  LaunchedEffect(Unit) {
+    if (!hasLocationPermission) {
+      locationPermissionLauncher.launch(
+        arrayOf(
+          Manifest.permission.ACCESS_FINE_LOCATION,
+          Manifest.permission.ACCESS_COARSE_LOCATION,
+        )
+      )
+    }
+  }
+
+  // Listen to device GPS when permission is granted (zero extra dependencies)
+  DisposableEffect(hasLocationPermission) {
+    if (!hasLocationPermission) return@DisposableEffect onDispose {}
+    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+    val listener = LocationListener { loc ->
+      vm.setUserLocation(loc.latitude, loc.longitude)
+    }
+    runCatching {
+      val lastKnown = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        .mapNotNull { provider -> runCatching { lm?.getLastKnownLocation(provider) }.getOrNull() }
+        .maxByOrNull { it.time }
+      if (lastKnown != null) {
+        vm.setUserLocation(lastKnown.latitude, lastKnown.longitude)
+      }
+      if (lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true) {
+        lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 15_000L, 50f, listener)
+      }
+      if (lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true) {
+        lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 30_000L, 100f, listener)
+      }
+    }
+    onDispose {
+      runCatching { lm?.removeUpdates(listener) }
+    }
+  }
 
   DisposableEffect(lifecycleOwner) {
     val observer = LifecycleEventObserver { _, event ->
@@ -166,6 +231,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
   val fitBoundsTrigger by vm.fitBoundsTrigger.collectAsState()
   val resetNorthTrigger by vm.resetNorthTrigger.collectAsState()
   val mapBearing by vm.mapBearing.collectAsState()
+  val userLocation by vm.userLocation.collectAsState()
   val searchQuery by vm.searchQuery.collectAsState()
   val statusFilter by vm.statusFilter.collectAsState()
   val portFilter by vm.portFilter.collectAsState()
@@ -443,6 +509,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
                 vessels = mapVessels,
                 selectedMmsi = selectedMmsi,
                 mapStyle = mapStyle,
+                hasLocationPermission = hasLocationPermission,
                 cameraMove = cameraMove,
                 fitBoundsTrigger = fitBoundsTrigger,
                 resetNorthTrigger = resetNorthTrigger,
@@ -557,11 +624,30 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
                 }
 
                 SmallFloatingActionButton(
+                  onClick = {
+                    if (!hasLocationPermission) {
+                      locationPermissionLauncher.launch(
+                        arrayOf(
+                          Manifest.permission.ACCESS_FINE_LOCATION,
+                          Manifest.permission.ACCESS_COARSE_LOCATION,
+                        )
+                      )
+                    } else {
+                      vm.centerOnUser()
+                    }
+                  },
+                  containerColor = colors.surface.copy(alpha = 0.96f),
+                  contentColor = if (hasLocationPermission && userLocation != null) colors.primary else colors.onSurface,
+                ) {
+                  Icon(Icons.Default.MyLocation, contentDescription = "My Location", modifier = Modifier.size(18.dp))
+                }
+
+                SmallFloatingActionButton(
                   onClick = { vm.triggerFitFleet() },
                   containerColor = colors.surface.copy(alpha = 0.96f),
                   contentColor = colors.onSurface,
                 ) {
-                  Icon(Icons.Default.MyLocation, contentDescription = "Fit Fleet", modifier = Modifier.size(18.dp))
+                  Icon(Icons.Default.FitScreen, contentDescription = "Fit Fleet", modifier = Modifier.size(18.dp))
                 }
               }
             }
@@ -574,6 +660,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
               mooredCount = mooredCount,
               underwayCount = underwayCount,
               offlineCount = offlineCount,
+              userLocation = userLocation,
               searchQuery = searchQuery,
               statusFilter = statusFilter,
               portFilter = portFilter,
@@ -610,6 +697,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
   if (selectedVessel != null) {
     VesselDetailSheet(
       vessel = selectedVessel,
+      userLocation = userLocation,
       onDismiss = { vm.selectVessel(null) },
       onShowOnMap = {
         activeTab = 0
@@ -651,6 +739,7 @@ private fun FleetListScreen(
   mooredCount: Int,
   underwayCount: Int,
   offlineCount: Int,
+  userLocation: Pair<Double, Double>?,
   searchQuery: String,
   statusFilter: StatusFilter,
   portFilter: String,
@@ -759,6 +848,7 @@ private fun FleetListScreen(
         items(vessels, key = { it.boat.mmsi }) { vessel ->
           VesselListCard(
             vessel = vessel,
+            userLocation = userLocation,
             onClick = { onSelectBoat(vessel.boat.mmsi) },
             onNavigate = { onNavigateBoat(vessel) },
             modifier = Modifier.animateItem(),
@@ -772,6 +862,7 @@ private fun FleetListScreen(
 @Composable
 private fun VesselListCard(
   vessel: VesselState,
+  userLocation: Pair<Double, Double>?,
   onClick: () -> Unit,
   onNavigate: () -> Unit,
   modifier: Modifier = Modifier,
@@ -835,12 +926,16 @@ private fun VesselListCard(
         }
 
         Spacer(Modifier.height(4.dp))
+        val distText = formatDistanceMiles(userLocation, vessel.live?.lat, vessel.live?.lon)
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
           Text(
-            text = vessel.live?.portZone ?: "${vessel.boat.homePort} (home)",
+            text = buildString {
+              append(vessel.live?.portZone ?: "${vessel.boat.homePort} (home)")
+              if (distText != null) append(" • $distText")
+            },
             fontSize = 12.5.sp,
             color = colors.onSurfaceVariant,
           )
@@ -896,6 +991,7 @@ private fun VesselListCard(
 @Composable
 private fun VesselDetailSheet(
   vessel: VesselState,
+  userLocation: Pair<Double, Double>?,
   onDismiss: () -> Unit,
   onShowOnMap: () -> Unit,
   onSaveNote: (String) -> Unit,
@@ -958,9 +1054,13 @@ private fun VesselDetailSheet(
       }
 
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val distText = formatDistanceMiles(userLocation, vessel.live?.lat, vessel.live?.lon)
         DetailField(
           label = "Port / Area",
-          value = vessel.live?.portZone ?: "${vessel.boat.homePort} (home)",
+          value = buildString {
+            append(vessel.live?.portZone ?: "${vessel.boat.homePort} (home)")
+            if (distText != null) append(" ($distText)")
+          },
           modifier = Modifier.weight(1f),
         )
         DetailField(
@@ -1312,6 +1412,18 @@ private fun AddBoatDialog(
       }
     },
   )
+}
+
+private fun formatDistanceMiles(
+  userLoc: Pair<Double, Double>?,
+  lat: Double?,
+  lon: Double?,
+): String? {
+  if (userLoc == null || lat == null || lon == null) return null
+  val results = FloatArray(1)
+  Location.distanceBetween(userLoc.first, userLoc.second, lat, lon, results)
+  val miles = results[0] / 1609.344f
+  return if (miles < 10f) "%.1f mi".format(miles) else "${miles.toInt()} mi"
 }
 
 private fun formatDuration(sinceMs: Long?): String {
