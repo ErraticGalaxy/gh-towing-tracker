@@ -58,10 +58,21 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
 
   private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
   val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
+  private var lastUpdateCheckMs: Long = 0L
 
   init {
     if (updater.getUpdateUrl().isNotBlank()) {
       checkForUpdates(silentIfUpToDate = true, retryOnce = true)
+    }
+  }
+
+  fun onAppResumed() {
+    val now = System.currentTimeMillis()
+    val current = _updateState.value
+    if (current is UpdateUiState.Downloading || current is UpdateUiState.Checking) return
+    if (now - lastUpdateCheckMs < 30_000L) return
+    if (updater.getUpdateUrl().isNotBlank()) {
+      checkForUpdates(silentIfUpToDate = true, retryOnce = false)
     }
   }
 
@@ -77,6 +88,7 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun checkForUpdates(silentIfUpToDate: Boolean = false, retryOnce: Boolean = false) {
+    lastUpdateCheckMs = System.currentTimeMillis()
     viewModelScope.launch {
       if (!silentIfUpToDate) {
         _updateState.value = UpdateUiState.Checking
