@@ -569,7 +569,6 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
         vm.selectVessel(selectedVessel.boat.mmsi, panToVessel = true)
       },
       onSaveNote = { note -> vm.updateNote(selectedVessel.boat.mmsi, note) },
-      onRemoveBoat = { vm.removeBoat(selectedVessel.boat.mmsi) },
     )
   }
 
@@ -853,7 +852,6 @@ private fun VesselDetailSheet(
   onDismiss: () -> Unit,
   onShowOnMap: () -> Unit,
   onSaveNote: (String) -> Unit,
-  onRemoveBoat: () -> Unit,
 ) {
   val context = LocalContext.current
   val colors = MaterialTheme.colorScheme
@@ -874,22 +872,13 @@ private fun VesselDetailSheet(
         .verticalScroll(rememberScrollState()),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text(vessel.boat.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colors.onSurface)
-          Text(
-            text = "${vessel.boat.vesselClass} • ${vessel.boat.owner} • MMSI ${vessel.boat.mmsi}",
-            fontSize = 12.sp,
-            color = colors.onSurfaceVariant,
-          )
-        }
-        IconButton(onClick = onRemoveBoat) {
-          Icon(Icons.Default.Delete, contentDescription = "Remove tug", tint = Color(0xFFEF4444))
-        }
+      Column(modifier = Modifier.fillMaxWidth()) {
+        Text(vessel.boat.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colors.onSurface)
+        Text(
+          text = "${vessel.boat.vesselClass} • ${vessel.boat.owner} • MMSI ${vessel.boat.mmsi}",
+          fontSize = 12.sp,
+          color = colors.onSurfaceVariant,
+        )
       }
 
       val (bannerColor, bannerText) = when {
