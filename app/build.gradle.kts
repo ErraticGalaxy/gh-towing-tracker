@@ -20,6 +20,7 @@ val bakedUpdateUrl = (localProps.getProperty("UPDATE_URL") ?: "")
   .trim()
   .replace("\\", "\\\\")
   .replace("\"", "\\\"")
+val bakedMapsKey = (localProps.getProperty("MAPS_API_KEY") ?: "").trim()
 
 android {
   namespace = "com.ghtowing.tracker"
@@ -28,10 +29,11 @@ android {
     applicationId = "com.ghtowing.tracker"
     minSdk = 26
     targetSdk = 36
-    versionCode = 4
-    versionName = "0.4-alpha"
+    versionCode = 5
+    versionName = "0.5-alpha"
     buildConfigField("String", "AISSTREAM_API_KEY", "\"$bakedAisKey\"")
     buildConfigField("String", "UPDATE_URL", "\"$bakedUpdateUrl\"")
+    manifestPlaceholders["MAPS_API_KEY"] = bakedMapsKey
   }
 
   buildTypes {
@@ -80,7 +82,8 @@ dependencies {
 
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.okhttp)
-  implementation(libs.osmdroid.android)
+  implementation(libs.maps.compose)
+  implementation(libs.play.services.maps)
 
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)

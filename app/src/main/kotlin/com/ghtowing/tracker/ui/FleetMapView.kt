@@ -8,24 +8,32 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
-import android.graphics.drawable.BitmapDrawable
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.viewinterop.AndroidView
+import com.ghtowing.tracker.R
 import com.ghtowing.tracker.data.MapTileStyle
 import com.ghtowing.tracker.data.VesselState
 import com.ghtowing.tracker.data.VesselStatusCategory
-import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
-import org.osmdroid.util.BoundingBox
-import org.osmdroid.util.GeoPoint
-import org.osmdroid.util.MapTileIndex
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.Marker
+import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.model.BitmapDescriptor
+import com.google.android.gms.maps.model.BitmapDescriptorFactory
+import com.google.android.gms.maps.model.CameraPosition
+import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.maps.model.LatLngBounds
+import com.google.android.gms.maps.model.MapStyleOptions
+import com.google.maps.android.compose.GoogleMap
+import com.google.maps.android.compose.MapProperties
+import com.google.maps.android.compose.MapType
+import com.google.maps.android.compose.MapUiSettings
+import com.google.maps.android.compose.Marker
+import com.google.maps.android.compose.MarkerState
+import com.google.maps.android.compose.rememberCameraPositionState
 import kotlin.math.roundToInt
 
 data class CameraMove(
@@ -35,26 +43,10 @@ data class CameraMove(
   val id: Long = System.nanoTime(),
 )
 
-private val EsriSatelliteTileSource = object : OnlineTileSourceBase(
-  "EsriWorldImagery",
-  0,
-  19,
-  256,
-  ".jpg",
-  arrayOf("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/"),
-) {
-  override fun getTileURLString(pMapTileIndex: Long): String {
-    val zoom = MapTileIndex.getZoom(pMapTileIndex)
-    val x = MapTileIndex.getX(pMapTileIndex)
-    val y = MapTileIndex.getY(pMapTileIndex)
-    return "$baseUrl$zoom/$y/$x"
-  }
-}
-
 private data class MarkerVisualKey(
   val name: String,
   val category: VesselStatusCategory,
-  val headingBucket: Int, // bucketed to 10 degrees to avoid unnecessary bitmap churn
+  val headingBucket: Int,
   val isSelected: Boolean,
   val isCached: Boolean,
 )
@@ -71,45 +63,26 @@ fun FleetMapView(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
-  val mapView = remember {
-    MapView(context).apply {
-      clipToOutline = true
-      clipChildren = true
-      setMultiTouchControls(true)
-      isTilesScaledToDpi = true
-      controller.setZoom(9.5)
-      controller.setCenter(GeoPoint(29.45, -95.05)) // Houston / Galveston Bay
-    }
+  val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
+  val darkStyleOptions = remember(context) {
+    runCatching { MapStyleOptions.loadRawResourceStyle(context, R.raw.map_style_dark) }.getOrNull()
   }
 
-  // Persistent markers & visual cache so panning/zooming stays 60fps with zero flicker
-  val markerMap = remember { mutableMapOf<String, Marker>() }
-  val markerKeyMap = remember { mutableMapOf<String, MarkerVisualKey>() }
-  val iconCache = remember { mutableMapOf<MarkerVisualKey, BitmapDrawable>() }
-
-  DisposableEffect(mapView) {
-    mapView.onResume()
-    onDispose {
-      mapView.onPause()
-    }
+  val cameraPositionState = rememberCameraPositionState {
+    position = CameraPosition.fromLatLngZoom(LatLng(29.45, -95.05), 9.5f)
   }
 
-  LaunchedEffect(mapStyle) {
-    val source = when (mapStyle) {
-      MapTileStyle.SATELLITE -> EsriSatelliteTileSource
-      MapTileStyle.STREET -> TileSourceFactory.MAPNIK
-    }
-    if (mapView.tileProvider.tileSource.name() != source.name()) {
-      mapView.setTileSource(source)
-    }
-  }
+  val iconCache = remember { mutableMapOf<MarkerVisualKey, BitmapDescriptor>() }
 
   LaunchedEffect(cameraMove) {
     if (cameraMove != null) {
-      mapView.controller.animateTo(
-        GeoPoint(cameraMove.lat, cameraMove.lon),
-        cameraMove.zoom,
-        550L,
+      cameraPositionState.animate(
+        update = CameraUpdateFactory.newLatLngZoom(
+          LatLng(cameraMove.lat, cameraMove.lon),
+          cameraMove.zoom.toFloat(),
+        ),
+        durationMs = 550,
       )
       onCameraMoveHandled()
     }
@@ -117,98 +90,86 @@ fun FleetMapView(
 
   LaunchedEffect(fitBoundsTrigger) {
     if (fitBoundsTrigger > 0) {
-      val pts = vessels.mapNotNull { v -> v.live?.let { GeoPoint(it.lat, it.lon) } }
-      if (pts.isNotEmpty()) {
-        val box = BoundingBox.fromGeoPointsSafe(pts)
-        mapView.post {
-          mapView.zoomToBoundingBox(box.increaseByScale(1.25f), true, 72)
+      val pts = vessels.mapNotNull { v -> v.live?.let { LatLng(it.lat, it.lon) } }
+      if (pts.size == 1) {
+        cameraPositionState.animate(CameraUpdateFactory.newLatLngZoom(pts.first(), 13f), 550)
+      } else if (pts.size > 1) {
+        val builder = LatLngBounds.Builder()
+        pts.forEach { builder.include(it) }
+        runCatching {
+          cameraPositionState.animate(
+            CameraUpdateFactory.newLatLngBounds(builder.build(), 120),
+            600,
+          )
         }
       }
     }
   }
 
-  AndroidView(
-    factory = { mapView },
+  val mapProperties = remember(mapStyle, isDarkTheme) {
+    MapProperties(
+      mapType = when (mapStyle) {
+        MapTileStyle.STREET -> MapType.NORMAL
+        MapTileStyle.SATELLITE -> MapType.HYBRID
+      },
+      mapStyleOptions = if (mapStyle == MapTileStyle.STREET && isDarkTheme) darkStyleOptions else null,
+    )
+  }
+
+  val uiSettings = remember {
+    MapUiSettings(
+      zoomControlsEnabled = false,
+      compassEnabled = true,
+      mapToolbarEnabled = false,
+      myLocationButtonEnabled = false,
+    )
+  }
+
+  GoogleMap(
     modifier = modifier,
-    update = { mv ->
-      val activeMmsis = HashSet<String>(vessels.size)
-      var needsInvalidate = false
-
-      for (vessel in vessels) {
-        val live = vessel.live ?: continue
-        val mmsi = vessel.boat.mmsi
-        activeMmsis.add(mmsi)
-
-        val headingBucket = if (vessel.category == VesselStatusCategory.UNDERWAY) {
-          ((live.heading / 10.0).roundToInt() * 10) % 360
-        } else {
-          0
-        }
-        val visualKey = MarkerVisualKey(
-          name = vessel.boat.name,
-          category = vessel.category,
-          headingBucket = headingBucket,
-          isSelected = mmsi == selectedMmsi,
-          isCached = live.isCached,
-        )
-
-        val existing = markerMap[mmsi]
-        if (existing == null) {
-          val drawable = iconCache.getOrPut(visualKey) {
-            createTugMarkerDrawable(context, visualKey)
-          }
-          val marker = Marker(mv).apply {
-            position = GeoPoint(live.lat, live.lon)
-            title = vessel.boat.name
-            setAnchor(0.18f, 0.5f)
-            icon = drawable
-            setOnMarkerClickListener { _, _ ->
-              onSelectVessel(mmsi)
-              true
-            }
-          }
-          markerMap[mmsi] = marker
-          markerKeyMap[mmsi] = visualKey
-          mv.overlays.add(marker)
-          needsInvalidate = true
-        } else {
-          val curPos = existing.position
-          if (curPos.latitude != live.lat || curPos.longitude != live.lon) {
-            existing.position = GeoPoint(live.lat, live.lon)
-            needsInvalidate = true
-          }
-          if (markerKeyMap[mmsi] != visualKey) {
-            val drawable = iconCache.getOrPut(visualKey) {
-              createTugMarkerDrawable(context, visualKey)
-            }
-            existing.icon = drawable
-            markerKeyMap[mmsi] = visualKey
-            needsInvalidate = true
-          }
-        }
+    cameraPositionState = cameraPositionState,
+    properties = mapProperties,
+    uiSettings = uiSettings,
+  ) {
+    for (vessel in vessels) {
+      val live = vessel.live ?: continue
+      val mmsi = vessel.boat.mmsi
+      val headingBucket = if (vessel.category == VesselStatusCategory.UNDERWAY) {
+        ((live.heading / 10.0).roundToInt() * 10) % 360
+      } else {
+        0
+      }
+      val visualKey = MarkerVisualKey(
+        name = vessel.boat.name,
+        category = vessel.category,
+        headingBucket = headingBucket,
+        isSelected = mmsi == selectedMmsi,
+        isCached = live.isCached,
+      )
+      val descriptor = iconCache.getOrPut(visualKey) {
+        BitmapDescriptorFactory.fromBitmap(createTugMarkerBitmap(context, visualKey))
       }
 
-      // Remove markers for filtered-out or removed vessels
-      val toRemove = markerMap.keys.filter { it !in activeMmsis }
-      if (toRemove.isNotEmpty()) {
-        for (mmsi in toRemove) {
-          markerMap.remove(mmsi)?.let { mv.overlays.remove(it) }
-          markerKeyMap.remove(mmsi)
-        }
-        needsInvalidate = true
-      }
+      val markerState = remember(mmsi) { MarkerState(position = LatLng(live.lat, live.lon)) }
+      markerState.position = LatLng(live.lat, live.lon)
 
-      if (needsInvalidate) {
-        mv.invalidate()
-      }
-    },
-  )
+      Marker(
+        state = markerState,
+        icon = descriptor,
+        anchor = Offset(0.16f, 0.5f),
+        onClick = {
+          onSelectVessel(mmsi)
+          true
+        },
+      )
+    }
+  }
 }
 
-private fun createTugMarkerDrawable(
+private fun createTugMarkerBitmap(
   context: Context,
   key: MarkerVisualKey,
-): BitmapDrawable {
+): Bitmap {
   val density = context.resources.displayMetrics.density
   val iconSize = (24 * density).toInt()
   val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -234,7 +195,7 @@ private fun createTugMarkerDrawable(
   val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.FILL
     color = when {
-      key.isCached -> Color.parseColor("#64748B") // slate-gray for last-known (awaiting fresh ping)
+      key.isCached -> Color.parseColor("#64748B")
       key.category == VesselStatusCategory.MOORED -> Color.parseColor("#22C55E")
       key.category == VesselStatusCategory.UNDERWAY -> Color.parseColor("#F59E0B")
       else -> Color.parseColor("#64748B")
@@ -275,12 +236,12 @@ private fun createTugMarkerDrawable(
   val pillTop = cy - pillHeight / 2f
   val pillRect = RectF(pillLeft, pillTop, pillLeft + pillWidth, pillTop + pillHeight)
   val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    color = if (key.isSelected) Color.parseColor("#0284C7") else Color.argb(228, 11, 18, 32)
+    color = if (key.isSelected) Color.parseColor("#0284C7") else Color.argb(232, 10, 12, 16)
   }
   val pillBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.STROKE
     strokeWidth = (if (key.isSelected) 1.5f else 1f) * density
-    color = if (key.isSelected) Color.WHITE else Color.argb(130, 148, 163, 184)
+    color = if (key.isSelected) Color.WHITE else Color.argb(140, 148, 163, 184)
   }
   canvas.drawRoundRect(pillRect, 6 * density, 6 * density, pillBg)
   canvas.drawRoundRect(pillRect, 6 * density, 6 * density, pillBorder)
@@ -288,5 +249,5 @@ private fun createTugMarkerDrawable(
   val textY = cy - (textPaint.descent() + textPaint.ascent()) / 2f
   canvas.drawText(key.name, pillLeft + padH, textY, textPaint)
 
-  return BitmapDrawable(context.resources, bitmap)
+  return bitmap
 }

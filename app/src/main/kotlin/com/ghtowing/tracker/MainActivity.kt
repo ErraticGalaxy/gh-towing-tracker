@@ -24,19 +24,10 @@ import com.ghtowing.tracker.ui.TrackerApp
 import com.ghtowing.tracker.ui.TrackerViewModel
 import com.ghtowing.tracker.ui.theme.GHTowingTrackerTheme
 import kotlinx.coroutines.delay
-import org.osmdroid.config.Configuration
-import java.io.File
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-
-    // Configure OSMDroid tile cache & user agent
-    Configuration.getInstance().apply {
-      userAgentValue = packageName
-      osmdroidBasePath = File(cacheDir, "osmdroid")
-      osmdroidTileCache = File(cacheDir, "osmdroid/tiles")
-    }
 
     enableEdgeToEdge()
     setContent {
