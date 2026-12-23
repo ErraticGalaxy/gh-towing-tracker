@@ -21,6 +21,11 @@ val bakedUpdateUrl = (localProps.getProperty("UPDATE_URL") ?: "")
   .replace("\\", "\\\\")
   .replace("\"", "\\\"")
 val bakedMapsKey = (localProps.getProperty("MAPS_API_KEY") ?: "").trim()
+val bakedRelayUrl = (localProps.getProperty("RELAY_URL") ?: "")
+  .trim()
+  .trimEnd('/')
+  .replace("\\", "\\\\")
+  .replace("\"", "\\\"")
 
 android {
   namespace = "com.ghtowing.tracker"
@@ -29,10 +34,11 @@ android {
     applicationId = "com.ghtowing.tracker"
     minSdk = 26
     targetSdk = 36
-    versionCode = 6
-    versionName = "0.6-alpha"
+    versionCode = 7
+    versionName = "0.7-alpha"
     buildConfigField("String", "AISSTREAM_API_KEY", "\"$bakedAisKey\"")
     buildConfigField("String", "UPDATE_URL", "\"$bakedUpdateUrl\"")
+    buildConfigField("String", "RELAY_URL", "\"$bakedRelayUrl\"")
     manifestPlaceholders["MAPS_API_KEY"] = bakedMapsKey
   }
 

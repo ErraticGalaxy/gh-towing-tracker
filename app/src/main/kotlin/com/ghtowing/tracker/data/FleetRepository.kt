@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -23,8 +24,10 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -37,6 +40,24 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
+
+@Serializable
+private data class RelayVesselDto(
+  val boat: TugBoat,
+  val live: LivePosition? = null,
+)
+
+@Serializable
+private data class RelayConnectionDto(
+  val status: String = "connecting",
+  val message: String = "",
+)
+
+@Serializable
+private data class RelayStateDto(
+  val connection: RelayConnectionDto = RelayConnectionDto(),
+  val vessels: List<RelayVesselDto> = emptyList(),
+)
 
 class FleetRepository(context: Context) {
   private val appContext = context.applicationContext
@@ -60,23 +81,25 @@ class FleetRepository(context: Context) {
   private val _connection = MutableStateFlow(ConnectionState())
   val connection: StateFlow<ConnectionState> = _connection.asStateFlow()
 
+  private val relayUrl: String = BuildConfig.RELAY_URL.trim().trimEnd('/')
   private val bakedApiKey: String = BuildConfig.AISSTREAM_API_KEY.trim()
   private var apiKey: String = bakedApiKey.ifBlank { prefs.getString(KEY_API_KEY, "") ?: "" }
   private var mode: ConnectionMode =
-    if (apiKey.isNotBlank()) ConnectionMode.LIVE else ConnectionMode.DEMO
+    if (relayUrl.isNotBlank() || apiKey.isNotBlank()) ConnectionMode.LIVE else ConnectionMode.DEMO
 
   private var webSocket: WebSocket? = null
   private var reconnectJob: Job? = null
+  private var relayJob: Job? = null
   private var demoJob: Job? = null
   private var savePositionsJob: Job? = null
 
   init {
     loadCachedPositions()
     emitVessels()
-    if (mode == ConnectionMode.LIVE) {
-      startLiveAis()
-    } else {
-      startDemoMode()
+    when {
+      relayUrl.isNotBlank() -> startRelayPolling()
+      mode == ConnectionMode.LIVE -> startLiveAis()
+      else -> startDemoMode()
     }
   }
 
@@ -119,7 +142,23 @@ class FleetRepository(context: Context) {
       )
     )
     saveFleet()
-    if (mode == ConnectionMode.LIVE) {
+    if (relayUrl.isNotBlank()) {
+      scope.launch {
+        runCatching {
+          val payload = buildJsonObject {
+            put("name", JsonPrimitive(cleanName))
+            put("mmsi", JsonPrimitive(cleanMmsi))
+            put("vesselClass", JsonPrimitive(vesselClass.trim().ifBlank { "Harbor Tug" }))
+            put("homePort", JsonPrimitive(homePort))
+          }.toString()
+          val req = Request.Builder()
+            .url("$relayUrl/api/fleet")
+            .post(payload.toRequestBody("application/json".toMediaType()))
+            .build()
+          okHttp.newCall(req).execute().close()
+        }
+      }
+    } else if (mode == ConnectionMode.LIVE) {
       startLiveAis()
     } else {
       seedDemoPositions()
@@ -131,9 +170,22 @@ class FleetRepository(context: Context) {
   fun updateNote(mmsi: String, note: String) {
     val idx = fleetList.indexOfFirst { it.mmsi == mmsi }
     if (idx == -1) return
-    fleetList[idx] = fleetList[idx].copy(note = note.trim())
+    val trimmed = note.trim()
+    fleetList[idx] = fleetList[idx].copy(note = trimmed)
     saveFleet()
     emitVessels()
+    if (relayUrl.isNotBlank()) {
+      scope.launch {
+        runCatching {
+          val payload = buildJsonObject { put("note", JsonPrimitive(trimmed)) }.toString()
+          val req = Request.Builder()
+            .url("$relayUrl/api/fleet/$mmsi/note")
+            .put(payload.toRequestBody("application/json".toMediaType()))
+            .build()
+          okHttp.newCall(req).execute().close()
+        }
+      }
+    }
   }
 
   fun removeBoat(mmsi: String) {
@@ -220,6 +272,76 @@ class FleetRepository(context: Context) {
           .filter { it.value.source == "live" }
           .associate { it.key to it.value }
         positionsFile.writeText(json.encodeToString(snapshot))
+      }
+    }
+  }
+
+  // ============================================================================
+  // 24/7 Cloud Relay Client (instant load on open, shared notes, unlimited crew)
+  // ============================================================================
+  private fun stopRelayPolling() {
+    relayJob?.cancel()
+    relayJob = null
+  }
+
+  private fun startRelayPolling() {
+    stopLiveAis()
+    stopDemoMode()
+    stopRelayPolling()
+
+    _connection.value = ConnectionState(
+      mode = ConnectionMode.LIVE,
+      health = ConnectionHealth.CONNECTING,
+      message = "Connecting to 24/7 G&H Relay...",
+      hasApiKey = true,
+    )
+
+    relayJob = scope.launch {
+      while (isActive) {
+        val result = runCatching {
+          val req = Request.Builder().url("$relayUrl/api/state").build()
+          okHttp.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("Relay HTTP ${resp.code}")
+            val body = resp.body?.string().orEmpty()
+            json.decodeFromString<RelayStateDto>(body)
+          }
+        }
+
+        result.fold(
+          onSuccess = { state ->
+            if (state.vessels.isNotEmpty()) {
+              fleetList = state.vessels.map { it.boat }.toMutableList()
+              for (v in state.vessels) {
+                val live = v.live
+                if (live != null) {
+                  telemetry[v.boat.mmsi] = live.copy(isCached = false)
+                }
+              }
+              emitVessels()
+              scheduleSavePositions()
+            }
+            val health = when (state.connection.status) {
+              "connected" -> ConnectionHealth.CONNECTED
+              "error" -> ConnectionHealth.ERROR
+              else -> ConnectionHealth.CONNECTING
+            }
+            _connection.value = ConnectionState(
+              mode = ConnectionMode.LIVE,
+              health = health,
+              message = state.connection.message.ifBlank { "24/7 Relay Live" },
+              hasApiKey = true,
+            )
+          },
+          onFailure = { err ->
+            _connection.value = ConnectionState(
+              mode = ConnectionMode.LIVE,
+              health = ConnectionHealth.ERROR,
+              message = "Relay unreachable (${err.message ?: "network"}) — retrying...",
+              hasApiKey = true,
+            )
+          },
+        )
+        delay(10_000)
       }
     }
   }
@@ -498,6 +620,7 @@ class FleetRepository(context: Context) {
   }
 
   fun shutdown() {
+    stopRelayPolling()
     stopDemoMode()
     stopLiveAis()
   }
