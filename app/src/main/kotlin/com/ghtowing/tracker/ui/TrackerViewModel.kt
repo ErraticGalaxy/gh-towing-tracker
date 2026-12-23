@@ -1,6 +1,7 @@
 package com.ghtowing.tracker.ui
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ghtowing.tracker.BuildConfig
@@ -13,6 +14,8 @@ import com.ghtowing.tracker.data.UpdateInfo
 import com.ghtowing.tracker.data.UpdateUiState
 import com.ghtowing.tracker.data.VesselState
 import com.ghtowing.tracker.data.VesselStatusCategory
+import com.ghtowing.tracker.ui.theme.AppThemeMode
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,6 +42,7 @@ object QuickPorts {
 }
 
 class TrackerViewModel(application: Application) : AndroidViewModel(application) {
+  private val prefs = application.getSharedPreferences("gh_tracker_prefs", Context.MODE_PRIVATE)
   private val repository = FleetRepository(application)
   private val updater = AppUpdater(application)
 
@@ -47,13 +51,23 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
   val isPreconfigured: Boolean = BuildConfig.AISSTREAM_API_KEY.isNotBlank()
   val appVersionName: String = BuildConfig.VERSION_NAME
 
+  private val _themeMode = MutableStateFlow(
+    AppThemeMode.fromKey(prefs.getString("app_theme_mode", AppThemeMode.BLACK.key))
+  )
+  val themeMode: StateFlow<AppThemeMode> = _themeMode.asStateFlow()
+
   private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
   val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
 
   init {
     if (updater.getUpdateUrl().isNotBlank()) {
-      checkForUpdates(silentIfUpToDate = true)
+      checkForUpdates(silentIfUpToDate = true, retryOnce = true)
     }
+  }
+
+  fun setThemeMode(mode: AppThemeMode) {
+    _themeMode.value = mode
+    prefs.edit().putString("app_theme_mode", mode.key).apply()
   }
 
   fun getUpdateUrl(): String = updater.getUpdateUrl()
@@ -62,10 +76,16 @@ class TrackerViewModel(application: Application) : AndroidViewModel(application)
     updater.saveUpdateUrl(url)
   }
 
-  fun checkForUpdates(silentIfUpToDate: Boolean = false) {
+  fun checkForUpdates(silentIfUpToDate: Boolean = false, retryOnce: Boolean = false) {
     viewModelScope.launch {
-      _updateState.value = UpdateUiState.Checking
-      val result = updater.checkForUpdate()
+      if (!silentIfUpToDate) {
+        _updateState.value = UpdateUiState.Checking
+      }
+      var result = updater.checkForUpdate()
+      if (result.isFailure && retryOnce) {
+        delay(2500)
+        result = updater.checkForUpdate()
+      }
       _updateState.value = result.fold(
         onSuccess = { info ->
           when {

@@ -15,6 +15,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,11 +43,13 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.DirectionsBoat
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
@@ -54,7 +57,6 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -67,6 +69,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -92,10 +95,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -108,20 +111,29 @@ import com.ghtowing.tracker.data.UpdateInfo
 import com.ghtowing.tracker.data.UpdateUiState
 import com.ghtowing.tracker.data.VesselState
 import com.ghtowing.tracker.data.VesselStatusCategory
-import com.ghtowing.tracker.ui.theme.MaritimeBlue
-import com.ghtowing.tracker.ui.theme.MaritimeBlueStrong
-import com.ghtowing.tracker.ui.theme.MooredGreen
-import com.ghtowing.tracker.ui.theme.NavyBg
-import com.ghtowing.tracker.ui.theme.NavySurface
-import com.ghtowing.tracker.ui.theme.NavySurfaceVariant
+import com.ghtowing.tracker.ui.theme.AccentBlueStrong
+import com.ghtowing.tracker.ui.theme.AppThemeMode
+import com.ghtowing.tracker.ui.theme.MooredGreenDark
+import com.ghtowing.tracker.ui.theme.MooredGreenLight
 import com.ghtowing.tracker.ui.theme.OfflineGray
-import com.ghtowing.tracker.ui.theme.TextMuted
-import com.ghtowing.tracker.ui.theme.UnderwayAmber
+import com.ghtowing.tracker.ui.theme.UnderwayAmberDark
+import com.ghtowing.tracker.ui.theme.UnderwayAmberLight
+
+@Composable
+private fun isDarkPalette(): Boolean = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
+@Composable
+private fun mooredColor(): Color = if (isDarkPalette()) MooredGreenDark else MooredGreenLight
+
+@Composable
+private fun underwayColor(): Color = if (isDarkPalette()) UnderwayAmberDark else UnderwayAmberLight
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrackerApp(vm: TrackerViewModel = viewModel()) {
   val context = LocalContext.current
+  val colors = MaterialTheme.colorScheme
+
   val vessels by vm.vessels.collectAsState()
   val connection by vm.connection.collectAsState()
   val selectedMmsi by vm.selectedMmsi.collectAsState()
@@ -133,6 +145,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
   val statusFilter by vm.statusFilter.collectAsState()
   val portFilter by vm.portFilter.collectAsState()
   val updateState by vm.updateState.collectAsState()
+  val themeMode by vm.themeMode.collectAsState()
 
   var activeTab by remember { mutableIntStateOf(0) } // 0 = Map, 1 = Fleet, 2 = Settings
   var showAddBoatDialog by remember { mutableStateOf(false) }
@@ -155,17 +168,20 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
   )
 
   Scaffold(
-    containerColor = NavyBg,
+    containerColor = colors.background,
     topBar = {
       TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = NavySurface),
+        colors = TopAppBarDefaults.topAppBarColors(
+          containerColor = colors.surface,
+          titleContentColor = colors.onSurface,
+        ),
         title = {
           Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
               modifier = Modifier
                 .size(34.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(MaritimeBlueStrong),
+                .background(AccentBlueStrong),
               contentAlignment = Alignment.Center,
             ) {
               Text("G&H", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
@@ -179,9 +195,9 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
               )
               Row(verticalAlignment = Alignment.CenterVertically) {
                 val dotColor = when (connection.health) {
-                  ConnectionHealth.CONNECTED -> MooredGreen
-                  ConnectionHealth.DEMO -> MaritimeBlue
-                  ConnectionHealth.CONNECTING -> UnderwayAmber
+                  ConnectionHealth.CONNECTED -> mooredColor()
+                  ConnectionHealth.DEMO -> colors.primary
+                  ConnectionHealth.CONNECTING -> underwayColor()
                   ConnectionHealth.ERROR -> Color(0xFFEF4444)
                 }
                 Box(
@@ -199,7 +215,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
                     "DEMO • $mooredCount Moored • $underwayCount Moving"
                   },
                   fontSize = 11.5.sp,
-                  color = TextMuted,
+                  color = colors.onSurfaceVariant,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
                 )
@@ -210,7 +226,7 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
       )
     },
     bottomBar = {
-      NavigationBar(containerColor = NavySurface) {
+      NavigationBar(containerColor = colors.surface) {
         NavigationBarItem(
           selected = activeTab == 0,
           onClick = { activeTab = 0 },
@@ -226,8 +242,8 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
         NavigationBarItem(
           selected = activeTab == 2,
           onClick = { activeTab = 2 },
-          icon = { Icon(Icons.Default.Settings, contentDescription = "Updates") },
-          label = { Text("Updates") },
+          icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
+          label = { Text("Settings") },
         )
       }
     },
@@ -235,8 +251,8 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
       if (activeTab == 1) {
         FloatingActionButton(
           onClick = { showAddBoatDialog = true },
-          containerColor = MaritimeBlue,
-          contentColor = Color(0xFF06131F),
+          containerColor = colors.primary,
+          contentColor = colors.onPrimary,
         ) {
           Icon(Icons.Default.Add, contentDescription = "Add Tug")
         }
@@ -248,11 +264,11 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
         .fillMaxSize()
         .padding(innerPadding),
     ) {
-      // Wireless OTA Update Banner (shown automatically when a newer release is available)
+      // Wireless OTA Update Banner (visible above Map, Fleet, and Settings)
       when (val u = updateState) {
         is UpdateUiState.Available -> {
           Surface(
-            color = MaritimeBlueStrong,
+            color = AccentBlueStrong,
             modifier = Modifier.fillMaxWidth(),
           ) {
             Row(
@@ -279,25 +295,25 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
                 Text("Install Now", color = Color.White, fontWeight = FontWeight.ExtraBold)
               }
               TextButton(onClick = { vm.dismissUpdateBanner() }) {
-                Text("Later", color = Color.White.copy(alpha = 0.8f))
+                Text("Later", color = Color.White.copy(alpha = 0.85f))
               }
             }
           }
         }
         is UpdateUiState.Downloading -> {
-          Surface(color = NavySurface, modifier = Modifier.fillMaxWidth()) {
+          Surface(color = colors.surface, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
               Text(
                 text = "Downloading v${u.info.versionName}... ${(u.progress * 100).toInt()}%",
                 fontSize = 12.sp,
-                color = MaritimeBlue,
+                color = colors.primary,
                 fontWeight = FontWeight.SemiBold,
               )
               Spacer(Modifier.height(4.dp))
               LinearProgressIndicator(
                 progress = { u.progress },
                 modifier = Modifier.fillMaxWidth(),
-                color = MaritimeBlue,
+                color = colors.primary,
               )
             }
           }
@@ -313,140 +329,143 @@ fun TrackerApp(vm: TrackerViewModel = viewModel()) {
           .weight(1f),
         label = "tabTransition",
       ) { tab ->
-      when (tab) {
-        0 -> {
-          Box(modifier = Modifier.fillMaxSize()) {
-            FleetMapView(
-              vessels = mapVessels,
-              selectedMmsi = selectedMmsi,
-              mapStyle = mapStyle,
-              cameraMove = cameraMove,
-              fitBoundsTrigger = fitBoundsTrigger,
-              onSelectVessel = { mmsi -> vm.selectVessel(mmsi, panToVessel = false) },
-              onCameraMoveHandled = { vm.clearCameraMove() },
-              modifier = Modifier.fillMaxSize(),
-            )
+        when (tab) {
+          0 -> {
+            Box(modifier = Modifier.fillMaxSize()) {
+              FleetMapView(
+                vessels = mapVessels,
+                selectedMmsi = selectedMmsi,
+                mapStyle = mapStyle,
+                cameraMove = cameraMove,
+                fitBoundsTrigger = fitBoundsTrigger,
+                onSelectVessel = { mmsi -> vm.selectVessel(mmsi, panToVessel = false) },
+                onCameraMoveHandled = { vm.clearCameraMove() },
+                modifier = Modifier.fillMaxSize(),
+              )
 
-            // Smooth quick-jump port bar across the top of the map
-            Row(
-              modifier = Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Surface(
-                onClick = { vm.toggleMapMooredOnly() },
-                shape = RoundedCornerShape(999.dp),
-                color = if (mapMooredOnly) MooredGreen else NavySurface.copy(alpha = 0.92f),
-                border = androidx.compose.foundation.BorderStroke(
-                  1.dp,
-                  if (mapMooredOnly) MooredGreen else Color(0xFF33476B),
-                ),
+              // Quick-jump port bar across the top of the map
+              Row(
+                modifier = Modifier
+                  .align(Alignment.TopStart)
+                  .fillMaxWidth()
+                  .horizontalScroll(rememberScrollState())
+                  .padding(horizontal = 10.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
               ) {
-                Text(
-                  text = if (mapMooredOnly) "Moored Only ($mooredCount)" else "All Tugs",
-                  color = if (mapMooredOnly) Color(0xFF052E16) else Color.White,
-                  fontSize = 12.sp,
-                  fontWeight = FontWeight.Bold,
-                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                )
-              }
-
-              QuickPorts.list.forEach { port ->
+                val green = mooredColor()
                 Surface(
-                  onClick = { vm.jumpToPort(port) },
+                  onClick = { vm.toggleMapMooredOnly() },
                   shape = RoundedCornerShape(999.dp),
-                  color = NavySurface.copy(alpha = 0.90f),
-                  border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF33476B)),
+                  color = if (mapMooredOnly) green else colors.surface.copy(alpha = 0.94f),
+                  border = BorderStroke(
+                    1.dp,
+                    if (mapMooredOnly) green else colors.outline,
+                  ),
                 ) {
                   Text(
-                    text = port.label,
-                    color = Color.White,
+                    text = if (mapMooredOnly) "Moored Only ($mooredCount)" else "All Tugs",
+                    color = if (mapMooredOnly) Color.White else colors.onSurface,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                   )
                 }
-              }
-            }
 
-            // Bottom-right map controls (Satellite / Street + Fit All)
-            Column(
-              modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(14.dp),
-              verticalArrangement = Arrangement.spacedBy(10.dp),
-              horizontalAlignment = Alignment.End,
-            ) {
-              SmallFloatingActionButton(
-                onClick = {
-                  val next = if (mapStyle == MapTileStyle.SATELLITE) MapTileStyle.STREET else MapTileStyle.SATELLITE
-                  vm.setMapStyle(next)
-                },
-                containerColor = NavySurface.copy(alpha = 0.95f),
-                contentColor = Color.White,
-              ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 12.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  Icon(Icons.Default.Layers, contentDescription = "Map style", modifier = Modifier.size(18.dp))
-                  Spacer(Modifier.width(6.dp))
-                  Text(
-                    text = if (mapStyle == MapTileStyle.SATELLITE) "Satellite" else "Street",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                  )
+                QuickPorts.list.forEach { port ->
+                  Surface(
+                    onClick = { vm.jumpToPort(port) },
+                    shape = RoundedCornerShape(999.dp),
+                    color = colors.surface.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, colors.outline),
+                  ) {
+                    Text(
+                      text = port.label,
+                      color = colors.onSurface,
+                      fontSize = 12.sp,
+                      fontWeight = FontWeight.Medium,
+                      modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    )
+                  }
                 }
               }
 
-              SmallFloatingActionButton(
-                onClick = { vm.triggerFitFleet() },
-                containerColor = NavySurface.copy(alpha = 0.95f),
-                contentColor = Color.White,
+              // Bottom-right map controls (Satellite / Street + Fit All)
+              Column(
+                modifier = Modifier
+                  .align(Alignment.BottomEnd)
+                  .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.End,
               ) {
-                Icon(Icons.Default.MyLocation, contentDescription = "Fit Fleet", modifier = Modifier.size(18.dp))
+                SmallFloatingActionButton(
+                  onClick = {
+                    val next = if (mapStyle == MapTileStyle.SATELLITE) MapTileStyle.STREET else MapTileStyle.SATELLITE
+                    vm.setMapStyle(next)
+                  },
+                  containerColor = colors.surface.copy(alpha = 0.96f),
+                  contentColor = colors.onSurface,
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Icon(Icons.Default.Layers, contentDescription = "Map style", modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                      text = if (mapStyle == MapTileStyle.SATELLITE) "Satellite" else "Street",
+                      fontSize = 12.sp,
+                      fontWeight = FontWeight.SemiBold,
+                    )
+                  }
+                }
+
+                SmallFloatingActionButton(
+                  onClick = { vm.triggerFitFleet() },
+                  containerColor = colors.surface.copy(alpha = 0.96f),
+                  contentColor = colors.onSurface,
+                ) {
+                  Icon(Icons.Default.MyLocation, contentDescription = "Fit Fleet", modifier = Modifier.size(18.dp))
+                }
               }
             }
           }
-        }
 
-        1 -> {
-          FleetListScreen(
-            vessels = vm.filteredVessels(vessels),
-            totalCount = vessels.size,
-            mooredCount = mooredCount,
-            underwayCount = underwayCount,
-            offlineCount = offlineCount,
-            searchQuery = searchQuery,
-            statusFilter = statusFilter,
-            portFilter = portFilter,
-            onSearchChange = vm::setSearchQuery,
-            onStatusChange = vm::setStatusFilter,
-            onPortChange = vm::setPortFilter,
-            onSelectBoat = { mmsi -> vm.selectVessel(mmsi, panToVessel = false) },
-            onNavigateBoat = { vessel ->
-              vessel.live?.let { openDirections(context, it.lat, it.lon) }
-            },
-          )
-        }
+          1 -> {
+            FleetListScreen(
+              vessels = vm.filteredVessels(vessels),
+              totalCount = vessels.size,
+              mooredCount = mooredCount,
+              underwayCount = underwayCount,
+              offlineCount = offlineCount,
+              searchQuery = searchQuery,
+              statusFilter = statusFilter,
+              portFilter = portFilter,
+              onSearchChange = vm::setSearchQuery,
+              onStatusChange = vm::setStatusFilter,
+              onPortChange = vm::setPortFilter,
+              onSelectBoat = { mmsi -> vm.selectVessel(mmsi, panToVessel = false) },
+              onNavigateBoat = { vessel ->
+                vessel.live?.let { openDirections(context, it.lat, it.lon) }
+              },
+            )
+          }
 
-        2 -> {
-          SettingsScreen(
-            connection = connection,
-            fleetCount = vessels.size,
-            appVersionName = vm.appVersionName,
-            initialUpdateUrl = vm.getUpdateUrl(),
-            updateState = updateState,
-            onSaveUpdateUrl = vm::saveUpdateUrl,
-            onCheckUpdates = { vm.checkForUpdates(silentIfUpToDate = false) },
-            onInstallUpdate = vm::installUpdate,
-          )
+          2 -> {
+            SettingsScreen(
+              connection = connection,
+              fleetCount = vessels.size,
+              appVersionName = vm.appVersionName,
+              themeMode = themeMode,
+              initialUpdateUrl = vm.getUpdateUrl(),
+              updateState = updateState,
+              onThemeChange = vm::setThemeMode,
+              onSaveUpdateUrl = vm::saveUpdateUrl,
+              onCheckUpdates = { vm.checkForUpdates(silentIfUpToDate = false) },
+              onInstallUpdate = vm::installUpdate,
+            )
+          }
         }
       }
-    }
     }
   }
 
@@ -505,13 +524,14 @@ private fun FleetListScreen(
   onSelectBoat: (String) -> Unit,
   onNavigateBoat: (VesselState) -> Unit,
 ) {
+  val colors = MaterialTheme.colorScheme
   var portMenuExpanded by remember { mutableStateOf(false) }
 
   Column(modifier = Modifier.fillMaxSize()) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .background(NavySurface)
+        .background(colors.surface)
         .padding(12.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -558,7 +578,7 @@ private fun FleetListScreen(
         Text(
           text = "${vessels.size} of $totalCount shown",
           fontSize = 12.sp,
-          color = TextMuted,
+          color = colors.onSurfaceVariant,
         )
       }
 
@@ -579,7 +599,7 @@ private fun FleetListScreen(
             selected = statusFilter == f,
             onClick = { onStatusChange(f) },
             colors = FilterChipDefaults.filterChipColors(
-              selectedContainerColor = MaritimeBlueStrong,
+              selectedContainerColor = AccentBlueStrong,
               selectedLabelColor = Color.White,
             ),
             label = { Text("${f.label} ($count)", fontSize = 12.sp) },
@@ -588,9 +608,11 @@ private fun FleetListScreen(
       }
     }
 
+    HorizontalDivider(color = colors.outline.copy(alpha = 0.5f))
+
     if (vessels.isEmpty()) {
       Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text("No G&H tugboats match your filters.", color = TextMuted)
+        Text("No G&H tugboats match your filters.", color = colors.onSurfaceVariant)
       }
     } else {
       LazyColumn(
@@ -618,13 +640,14 @@ private fun VesselListCard(
   onNavigate: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val colors = MaterialTheme.colorScheme
   val (pillColor, pillText) = when (vessel.category) {
     VesselStatusCategory.MOORED -> {
       val dur = formatDuration(vessel.live?.stationarySinceMs)
-      MooredGreen to if (dur.isNotEmpty()) "Moored $dur" else "Moored"
+      mooredColor() to if (dur.isNotEmpty()) "Moored $dur" else "Moored"
     }
     VesselStatusCategory.UNDERWAY -> {
-      UnderwayAmber to "${vessel.live?.sog ?: 0.0} kn"
+      underwayColor() to "${vessel.live?.sog ?: 0.0} kn"
     }
     VesselStatusCategory.OFFLINE -> OfflineGray to "No Signal"
   }
@@ -634,7 +657,8 @@ private fun VesselListCard(
       .fillMaxWidth()
       .animateContentSize()
       .clickable(onClick = onClick),
-    colors = CardDefaults.cardColors(containerColor = NavySurfaceVariant),
+    colors = CardDefaults.cardColors(containerColor = colors.surface),
+    border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.65f)),
     shape = RoundedCornerShape(12.dp),
   ) {
     Row(
@@ -653,10 +677,10 @@ private fun VesselListCard(
             text = vessel.boat.name,
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
-            color = Color.White,
+            color = colors.onSurface,
           )
           Surface(
-            color = pillColor.copy(alpha = 0.18f),
+            color = pillColor.copy(alpha = 0.16f),
             shape = RoundedCornerShape(999.dp),
           ) {
             Text(
@@ -677,12 +701,12 @@ private fun VesselListCard(
           Text(
             text = vessel.live?.portZone ?: "${vessel.boat.homePort} (home)",
             fontSize = 12.5.sp,
-            color = TextMuted,
+            color = colors.onSurfaceVariant,
           )
           Text(
             text = vessel.boat.vesselClass,
             fontSize = 12.sp,
-            color = TextMuted,
+            color = colors.onSurfaceVariant,
           )
         }
 
@@ -692,20 +716,20 @@ private fun VesselListCard(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
               .fillMaxWidth()
-              .background(MaritimeBlue.copy(alpha = 0.12f), RoundedCornerShape(6.dp))
+              .background(colors.primary.copy(alpha = 0.12f), RoundedCornerShape(6.dp))
               .padding(horizontal = 8.dp, vertical = 4.dp),
           ) {
             Icon(
               Icons.Default.Build,
               contentDescription = null,
-              tint = MaritimeBlue,
+              tint = colors.primary,
               modifier = Modifier.size(13.dp),
             )
             Spacer(Modifier.width(6.dp))
             Text(
               text = vessel.boat.note,
               fontSize = 12.sp,
-              color = MaritimeBlue,
+              color = colors.primary,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -719,7 +743,7 @@ private fun VesselListCard(
           Icon(
             Icons.Default.Directions,
             contentDescription = "Directions to dock",
-            tint = MaritimeBlue,
+            tint = colors.primary,
           )
         }
       }
@@ -737,6 +761,7 @@ private fun VesselDetailSheet(
   onRemoveBoat: () -> Unit,
 ) {
   val context = LocalContext.current
+  val colors = MaterialTheme.colorScheme
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var noteDraft by remember(vessel.boat.mmsi, vessel.boat.note) { mutableStateOf(vessel.boat.note) }
   var savedFeedback by remember { mutableStateOf(false) }
@@ -745,7 +770,7 @@ private fun VesselDetailSheet(
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
-    containerColor = NavySurface,
+    containerColor = colors.surface,
   ) {
     Column(
       modifier = Modifier
@@ -760,29 +785,29 @@ private fun VesselDetailSheet(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text(vessel.boat.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+          Text(vessel.boat.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colors.onSurface)
           Text(
             text = "${vessel.boat.vesselClass} • ${vessel.boat.owner} • MMSI ${vessel.boat.mmsi}",
             fontSize = 12.sp,
-            color = TextMuted,
+            color = colors.onSurfaceVariant,
           )
         }
         IconButton(onClick = onRemoveBoat) {
-          Icon(Icons.Default.Delete, contentDescription = "Remove tug", tint = Color(0xFFF87171))
+          Icon(Icons.Default.Delete, contentDescription = "Remove tug", tint = Color(0xFFEF4444))
         }
       }
 
       val (bannerColor, bannerText) = when (vessel.category) {
         VesselStatusCategory.MOORED -> {
           val dur = formatDuration(vessel.live?.stationarySinceMs)
-          MooredGreen to if (dur.isNotEmpty()) {
+          mooredColor() to if (dur.isNotEmpty()) {
             "MOORED / STATIONARY ($dur) — Good window to board"
           } else {
             "MOORED / STATIONARY — Good window to board"
           }
         }
         VesselStatusCategory.UNDERWAY ->
-          UnderwayAmber to "UNDERWAY — Moving at ${vessel.live?.sog ?: 0.0} knots"
+          underwayColor() to "UNDERWAY — Moving at ${vessel.live?.sog ?: 0.0} knots"
         VesselStatusCategory.OFFLINE ->
           OfflineGray to "NO AIS SIGNAL YET — Waiting for transponder ping"
       }
@@ -790,7 +815,7 @@ private fun VesselDetailSheet(
       Box(
         modifier = Modifier
           .fillMaxWidth()
-          .background(bannerColor.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+          .background(bannerColor.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
           .border(1.dp, bannerColor.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
           .padding(11.dp),
       ) {
@@ -876,9 +901,9 @@ private fun VesselDetailSheet(
         }
       }
 
-      HorizontalDivider(color = Color(0xFF253452))
+      HorizontalDivider(color = colors.outline.copy(alpha = 0.6f))
 
-      Text("Maintenance Note", fontSize = 12.sp, color = TextMuted, fontWeight = FontWeight.SemiBold)
+      Text("Maintenance Note", fontSize = 12.sp, color = colors.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -917,13 +942,15 @@ private fun DetailField(
   mono: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
+  val colors = MaterialTheme.colorScheme
   Column(modifier = modifier) {
-    Text(label.uppercase(), fontSize = 10.5.sp, color = TextMuted, fontWeight = FontWeight.SemiBold)
+    Text(label.uppercase(), fontSize = 10.5.sp, color = colors.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(2.dp))
     Text(
       text = value,
       fontSize = 13.5.sp,
       fontWeight = FontWeight.SemiBold,
+      color = colors.onSurface,
       fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
     )
   }
@@ -934,12 +961,15 @@ private fun SettingsScreen(
   connection: com.ghtowing.tracker.data.ConnectionState,
   fleetCount: Int,
   appVersionName: String,
+  themeMode: AppThemeMode,
   initialUpdateUrl: String,
   updateState: UpdateUiState,
+  onThemeChange: (AppThemeMode) -> Unit,
   onSaveUpdateUrl: (String) -> Unit,
   onCheckUpdates: () -> Unit,
   onInstallUpdate: (UpdateInfo) -> Unit,
 ) {
+  val colors = MaterialTheme.colorScheme
   var updateUrlInput by remember { mutableStateOf(initialUpdateUrl) }
 
   Column(
@@ -949,18 +979,62 @@ private fun SettingsScreen(
       .padding(16.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
+    // Appearance / Theme Switcher Card
     Card(
-      colors = CardDefaults.cardColors(containerColor = NavySurfaceVariant),
+      colors = CardDefaults.cardColors(containerColor = colors.surface),
+      border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.7f)),
+      shape = RoundedCornerShape(12.dp),
+    ) {
+      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Appearance", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colors.onSurface)
+        Text(
+          text = "Choose Black (dark mode) for night shifts, Light for bright sunlight on the docks, or follow your phone's System theme.",
+          fontSize = 12.5.sp,
+          color = colors.onSurfaceVariant,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          AppThemeMode.entries.forEach { mode ->
+            val selected = themeMode == mode
+            FilterChip(
+              selected = selected,
+              onClick = { onThemeChange(mode) },
+              leadingIcon = {
+                when (mode) {
+                  AppThemeMode.BLACK -> Icon(Icons.Default.DarkMode, contentDescription = null, modifier = Modifier.size(16.dp))
+                  AppThemeMode.LIGHT -> Icon(Icons.Default.LightMode, contentDescription = null, modifier = Modifier.size(16.dp))
+                  AppThemeMode.SYSTEM -> null
+                }
+              },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = AccentBlueStrong,
+                selectedLabelColor = Color.White,
+                selectedLeadingIconColor = Color.White,
+              ),
+              label = { Text(mode.label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold) },
+              modifier = Modifier.weight(1f),
+            )
+          }
+        }
+      }
+    }
+
+    // Live AIS Feed Status Card (read-only, locked)
+    Card(
+      colors = CardDefaults.cardColors(containerColor = colors.surface),
+      border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.7f)),
       shape = RoundedCornerShape(12.dp),
     ) {
       Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Live AIS Feed Status", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-        Text(connection.message, fontSize = 13.sp, color = TextMuted)
-        Text("Tracking $fleetCount G&H Towing tugboats.", fontSize = 12.sp, color = MaritimeBlue)
+        Text("Live AIS Feed Status", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colors.onSurface)
+        Text(connection.message, fontSize = 13.sp, color = colors.onSurfaceVariant)
+        Text("Tracking $fleetCount G&H Towing tugboats.", fontSize = 12.sp, color = colors.primary)
         Text(
           text = "Locked to G&H Towing live feed (v$appVersionName).",
           fontSize = 12.sp,
-          color = MooredGreen,
+          color = mooredColor(),
           fontWeight = FontWeight.SemiBold,
         )
       }
@@ -968,15 +1042,16 @@ private fun SettingsScreen(
 
     // Wireless Over-the-Air (OTA) App Updates Card
     Card(
-      colors = CardDefaults.cardColors(containerColor = NavySurfaceVariant),
+      colors = CardDefaults.cardColors(containerColor = colors.surface),
+      border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.7f)),
       shape = RoundedCornerShape(12.dp),
     ) {
       Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Wireless App Updates (v$appVersionName)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text("Wireless App Updates (v$appVersionName)", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colors.onSurface)
         Text(
-          text = "Update wirelessly over Wi-Fi/cellular with no cables. Point this at a GitHub Releases API URL or a version.json file.",
+          text = "Update wirelessly over Wi-Fi/cellular with no cables.",
           fontSize = 13.sp,
-          color = TextMuted,
+          color = colors.onSurfaceVariant,
         )
 
         OutlinedTextField(
@@ -991,16 +1066,16 @@ private fun SettingsScreen(
 
         when (updateState) {
           is UpdateUiState.Checking ->
-            Text("Checking for updates...", fontSize = 12.5.sp, color = MaritimeBlue)
+            Text("Checking for updates...", fontSize = 12.5.sp, color = colors.primary)
           is UpdateUiState.UpToDate ->
-            Text(updateState.message, fontSize = 12.5.sp, color = MooredGreen)
+            Text(updateState.message, fontSize = 12.5.sp, color = mooredColor())
           is UpdateUiState.Error ->
-            Text(updateState.message, fontSize = 12.5.sp, color = Color(0xFFF87171))
+            Text(updateState.message, fontSize = 12.5.sp, color = Color(0xFFEF4444))
           is UpdateUiState.Available -> {
             Text(
               text = "New version v${updateState.info.versionName} is ready to install!",
               fontSize = 13.sp,
-              color = MooredGreen,
+              color = mooredColor(),
               fontWeight = FontWeight.Bold,
             )
             Button(
@@ -1016,12 +1091,12 @@ private fun SettingsScreen(
             Text(
               text = "Downloading update... ${(updateState.progress * 100).toInt()}%",
               fontSize = 12.5.sp,
-              color = MaritimeBlue,
+              color = colors.primary,
             )
             LinearProgressIndicator(
               progress = { updateState.progress },
               modifier = Modifier.fillMaxWidth(),
-              color = MaritimeBlue,
+              color = colors.primary,
             )
           }
           UpdateUiState.Idle -> Unit
@@ -1034,7 +1109,7 @@ private fun SettingsScreen(
           },
           modifier = Modifier.fillMaxWidth(),
         ) {
-          Text("Save URL & Check for Updates")
+          Text("Check for Updates")
         }
       }
     }
@@ -1054,7 +1129,7 @@ private fun AddBoatDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    containerColor = NavySurface,
+    containerColor = MaterialTheme.colorScheme.surface,
     title = { Text("Add G&H Tugboat") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1083,7 +1158,7 @@ private fun AddBoatDialog(
           singleLine = true,
         )
         if (error != null) {
-          Text(error!!, color = Color(0xFFF87171), fontSize = 12.sp)
+          Text(error!!, color = Color(0xFFEF4444), fontSize = 12.sp)
         }
       }
     },
